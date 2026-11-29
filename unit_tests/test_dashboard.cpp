@@ -119,6 +119,10 @@ private slots:
     void testFullScreen();
     void testScreenshotPages();
 
+    void testHubTimeGoesBack();
+    void testPlaybackIntoLoadedLog();
+    void testReloadAfterTimeWentBack();
+
 private:
     void loadTestDbc(int bus = -1);
     SignalRef ref(const QString &message, const QString &signal, int bus = -1) const;
@@ -1945,6 +1949,79 @@ void TestDashboard::testScreenshotPages()
     QTest::qWait(50); //the queued graph replot
     const QString shots = qEnvironmentVariable("SAVVYCAN_SCREENSHOTS");
     if (!shots.isEmpty()) window.grab().save(shots + "/dashboard-pages.png");
+}
+
+// ---------- time going backwards: playback restarting, or played into a loaded log ----------
+
+void TestDashboard::testHubTimeGoesBack()
+{
+    SignalHub hub(dbc);
+    hub.addSignal(ref("ENGINE", "RPM"));
+    hub.requestHistory(ref("ENGINE", "RPM"), 5000);
+    for (int i = 0; i <= 10; i++)
+    {
+        frames << engine(quint16(i * 4), 0, i * 1000000); //0..10 s
+        hub.framesUpdated(frames, 1);
+    }
+    QCOMPARE(hub.history(ref("ENGINE", "RPM")).count(), 6); //5..10 s
+
+    //the log plays again from the start: the graph starts again too
+    frames << engine(400, 0, 0) << engine(404, 0, 500000);
+    hub.framesUpdated(frames, 2);
+    QCOMPARE(hub.newestFrameTimeUs(), qint64(500000));
+    QVector<QPointF> points = hub.history(ref("ENGINE", "RPM"));
+    QCOMPARE(points.count(), 2);
+    QCOMPARE(points.first(), QPointF(0.0, 100.0));
+    QCOMPARE(points.last(), QPointF(0.5, 101.0));
+    QVERIFY(!hub.isStale(ref("ENGINE", "RPM"), 2000));
+
+    //a little out of order (another bus stamping a bit behind) is not a restart
+    frames << engine(408, 0, 300000);
+    hub.framesUpdated(frames, 1);
+    QCOMPARE(hub.newestFrameTimeUs(), qint64(500000));
+    QCOMPARE(hub.history(ref("ENGINE", "RPM")).count(), 3);
+}
+
+void TestDashboard::testPlaybackIntoLoadedLog()
+{
+    //a 300 s log is loaded, then played back with no connection open: the frames come in again with their own
+    //timestamps, starting from 0
+    for (int i = 0; i <= 300; i++) frames << engine(quint16(4000), 0, qint64(i) * 1000000);
+    DashboardWindow window(&frames, dbc, 1);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *graph = qobject_cast<GraphWidget *>(window.addWidgetForSignal("graph", ref("ENGINE", "RPM")));
+    auto *value = qobject_cast<ValueWidget *>(window.addValueForSignal(ref("ENGINE", "RPM")));
+    QCOMPARE(graph->lineData(0).count(), 31); //the loaded log's last 30 s
+
+    for (int i = 0; i < 20; i++)
+    {
+        frames << engine(quint16(400 + i * 4), 0, qint64(i) * 100000); //0..1.9 s, 100 + i rpm
+        window.updatedFrames(1);
+    }
+    QVector<QPointF> line = graph->lineData(0);
+    QCOMPARE(line.count(), 20); //only the playback's points
+    QCOMPARE(line.last(), QPointF(0.0, 119.0));
+    QCOMPARE(line.first().x(), -1.9);
+    QVERIFY(!value->isStale());
+    QCOMPARE(value->displayText(), QString("119.00 rpm"));
+}
+
+void TestDashboard::testReloadAfterTimeWentBack()
+{
+    //the frame list itself holds the log and, after it, a playback that started again from 0
+    for (int i = 0; i <= 100; i++) frames << engine(4000, 0, qint64(i) * 1000000);
+    for (int i = 0; i < 10; i++) frames << engine(quint16(400 + i * 4), 0, qint64(i) * 200000);
+    SignalHub hub(dbc);
+    hub.addSignal(ref("ENGINE", "RPM"));
+    hub.requestHistory(ref("ENGINE", "RPM"), 30000);
+    hub.framesUpdated(frames, -2);
+    QCOMPARE(hub.newestFrameTimeUs(), qint64(1800000)); //the last frame's time, not the largest
+    QVector<QPointF> points = hub.history(ref("ENGINE", "RPM"));
+    QCOMPARE(points.count(), 10); //nothing from the log before the jump back
+    QCOMPARE(points.last(), QPointF(1.8, 109.0));
+    QCOMPARE(hub.value(ref("ENGINE", "RPM")).value, 109.0);
+    QVERIFY(!hub.isStale(ref("ENGINE", "RPM"), 2000));
 }
 
 QTEST_MAIN(TestDashboard)

@@ -196,6 +196,30 @@ void SignalHub::appendHistory(Entry &entry, double value, qint64 frameUs)
     }
 }
 
+bool SignalHub::advanceClock(qint64 &now, qint64 frameUs)
+{
+    if (frameUs > now)
+    {
+        now = frameUs;
+        return false;
+    }
+    if (frameUs < now - BackJumpUs)
+    {
+        now = frameUs; //time went backwards: a playback started again, or one was played into a loaded log
+        return true;
+    }
+    return false; //a little behind, as frames from another bus can be: "now" stays where it is
+}
+
+void SignalHub::clearHistories()
+{
+    for (Entry &e : entries)
+    {
+        e.history.clear();
+        e.historyStart = 0;
+    }
+}
+
 void SignalHub::requestHistory(const SignalRef &ref, int ms)
 {
     auto it = entries.find(ref);
@@ -252,7 +276,7 @@ void SignalHub::processFrames(const QVector<CommFrame> &frames, int from, int to
     {
         const CommFrame &frame = frames.at(i);
         const qint64 us = frameTimeUs(frame);
-        newestFrameUs = std::max(newestFrameUs, us);
+        if (advanceClock(newestFrameUs, us)) clearHistories(); //playback started again: so do the graphs
         if (routes.isEmpty()) continue;
         decode(frame, [&](const Route &route, double value, const QString &text) {
             auto it = entries.find(route.ref);
@@ -273,7 +297,11 @@ void SignalHub::reloadFromFrames(const QVector<CommFrame> &frames)
     live = false;
     if (frames.isEmpty()) return;
 
-    for (const CommFrame &frame : frames) newestFrameUs = std::max(newestFrameUs, frameTimeUs(frame));
+    //"now" is where the list ends, followed in list order as if the frames came in live: the last frame's time,
+    //and graphs only go back as far as the last time the clock jumped backwards (a playback started again)
+    int sinceJump = 0;
+    for (int i = 0; i < frames.count(); i++)
+        if (advanceClock(newestFrameUs, frameTimeUs(frames.at(i)))) sinceJump = i;
 
     //walk back from the newest frame until every signal has its latest value and graphs have their history
     QSet<SignalRef> needed;
@@ -287,7 +315,7 @@ void SignalHub::reloadFromFrames(const QVector<CommFrame> &frames)
     {
         const CommFrame &frame = frames.at(i);
         const qint64 us = frameTimeUs(frame);
-        const bool inHistory = wantHistory && us >= historyFromUs;
+        const bool inHistory = wantHistory && i >= sinceJump && us >= historyFromUs && us <= newestFrameUs;
         if (needed.isEmpty() && !inHistory) break;
         decode(frame, [&](const Route &route, double value, const QString &text) {
             auto it = entries.find(route.ref);
@@ -298,7 +326,8 @@ void SignalHub::reloadFromFrames(const QVector<CommFrame> &frames)
                 it->value.updates = 1;
                 any = true;
             }
-            if (it->historyMs > 0 && !it->value.info.isString && us >= newestFrameUs - qint64(it->historyMs) * 1000)
+            if (inHistory && it->historyMs > 0 && !it->value.info.isString
+                && us >= newestFrameUs - qint64(it->historyMs) * 1000)
                 backwards[route.ref].append(QPointF(double(us) / 1e6, value));
         });
     }

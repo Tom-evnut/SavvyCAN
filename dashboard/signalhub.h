@@ -110,6 +110,10 @@ private:
     static bool decodeRoute(const Route &route, const CommFrame &frame, double *value, QString *text);
     void store(Entry &entry, double value, const QString &text, qint64 frameUs);
     void appendHistory(Entry &entry, double value, qint64 frameUs);
+    //moves "now" on to a frame's time; true when time jumped back by more than BackJumpUs
+    static bool advanceClock(qint64 &now, qint64 frameUs);
+    void clearHistories();
+    static constexpr qint64 BackJumpUs = 1000000;
     int maxHistoryMs() const;
     qint64 now() const;
     static qint64 frameTimeUs(const CommFrame &frame);
