@@ -21,6 +21,8 @@ playback graph fix.
 | 4: Dashboard menu, log review, derived signals, faster updates, statistic and table widgets | Merged: #27 → `a3432ca` (2026-12-04). 84/84 under ASan/UBSan. Built with defaults for the section 8 questions, which hadn't been answered |
 | Hardware and Windows checks | Not done: no phase has been tried with a live bus, and phases 1, 2 and 4 haven't been tried on Windows by hand (section 7) |
 | 5: DTCs and triggers (5a DTC list, 5b triggers, 5c DTC polling in the OBD-II Poller, 5d optional UDS polling) | Planned (2026-12-04), section 5; waits on the questions in section 8 |
+| 6: widget pack (6a raw message, message rate, bit flags; 6b cell grid, XY plot, state timeline, histogram; 6c label, sparkline, several needles, compass) | Planned (2026-12-04), section 5; after phase 5 |
+| 7: controls that send frames | Not planned: written up in section 5 for a decision after phase 5 (question 10) |
 
 ---
 
@@ -357,10 +359,14 @@ dashboard picks them up with no link between the two. Clearing DTCs is not in th
     is, so the window still knows nothing about MainWindow.
   - **Show page**: switch to a named page, such as a Faults page.
   - **Snapshot**: write every signal on the dashboard, with the time, to a CSV row.
+  - **Start or stop logging**: turn the main window's continuous log on or off (File > Save Continuous Logfile),
+    for example to record only while a fault is present. It goes through a callback like the log marker. Starting
+    asks for a file once, when the trigger is set up, never in the middle of a capture.
 - **Event log widget** (`eventlog`): a scrolling list of trigger hits, alerts and DTC appear/clear events with
   times. Click an entry to review the log at that moment.
 - **Find in log**: in the trigger dialog, run the condition over the loaded log and list every time it fired,
   each a link to review that moment. Good for "when did the contactor open with current flowing?".
+- Conditions added later by other phases: **message missing** (6a).
 - Triggers only fire on frames as they arrive, never on a reload or review, so loading a log doesn't set off a
   burst of alerts. Find in log is the way to apply them to a log.
 - Tests: edges, hold and cooldown with a test clock; DTC conditions and patterns; each action (marker callback,
@@ -385,9 +391,90 @@ dashboard picks them up with no link between the two. Clearing DTCs is not in th
   read-only, but it is UDS and goes to manufacturer ECUs, so it is a separate, explicit opt-in. Where it lives (the
   OBD-II Poller, or a small DTC poller of its own) is decided after 5a to 5c, depending on section 8.
 
-Phase 6, later: the widget pack discussed alongside this one: raw message (bytes and bits with changes
-highlighted), message rate (rate, period, jitter, missing), bit flags grid, battery cell grid, XY plot, state
-timeline.
+### Phase 6: widget pack (planned, 2026-12-04)
+
+The widgets suggested alongside phase 5, in three parts by how much new plumbing they need. Each widget is one
+Add menu entry, a type in the properties dialog, a `.sdash` type name, help text and tests. Question 5 can add to
+or trim this list.
+
+#### 6a: reverse-engineering widgets (`dashboard-phase6a-re`)
+
+These look at messages rather than DBC signals, so the hub gets **raw message subscriptions**: a message (ID and
+bus) instead of a `SignalRef`. For each, the hub keeps the latest payload, the one before it, when each bit last
+changed, and the recent frame times. They follow live frames, reloads and log review like signals do. A message
+works whether or not any DBC describes it, which matters most on an unknown bus.
+
+- **Raw message** (`rawmessage`): the payload as hex bytes, or as a grid of bits for up to 64 bytes (CAN FD).
+  Changed bits light up and fade over a second or two, so you can watch which bits move when you press a button.
+  When a loaded DBC has the message, its signals are drawn as coloured bit ranges with their names. Settings: hex
+  or bits, how long the fade lasts, byte order of the bit grid.
+- **Message rate** (`msgrate`): frames per second, the average period, jitter (spread of the period) and the
+  longest gap, over its time window. It turns **missing** (red) when no frame has come for N periods, which catches
+  a dead ECU. Phase 5's triggers get a matching condition: "message missing".
+- **Bit flags** (`flags`): one signal's bits, or several one-bit signals, as a grid of small lamps with labels.
+  Labels come from the DBC (one-bit signal names, or value-table entries), or are typed per bit. Settings: lit
+  colour, whether a bit is active when 1 or when 0, columns. For fault and status words without 16 indicators.
+- Tests: raw subscriptions (latest bytes, change times, rate figures, a reload giving the same figures as live
+  frames, review at the cursor), each widget painted, settings round trip.
+
+#### 6b: analysis widgets (`dashboard-phase6b-analysis`)
+
+These need nothing new in the hub beyond the history it keeps already.
+
+- **Cell grid** (`cells`): many similar signals, such as 96 cell voltages or 24 temperatures, as rows of small
+  bars. A header shows min, max, average and spread, the lowest and highest cells are highlighted, and zones colour
+  the bars. Signals are added by **pattern** (`Cell_V_*`, or every signal of a message and its multiplexed
+  values) instead of one at a time, and sorted by the number in their names. For battery packs, where a table of 96
+  rows doesn't work.
+- **XY plot** (`xy`): one signal against another (torque against RPM, current against voltage), with each point
+  paired the way derived signals pair inputs (each new value with the other's latest). A trail of the last N
+  seconds fades out, the newest point is marked, and the axes are fixed or fitted. Drawn with QCustomPlot
+  (`QCPCurve`). For operating points and efficiency maps.
+- **State timeline** (`timeline`): value-table signals (gear, contactor state, BMS state) as coloured bands over the
+  last N seconds, one row per signal, each band labelled with its value-table name. Colours come from the zones, or
+  else a fixed palette per value. Clicking a band reviews that moment. States read better this way than on a line
+  graph.
+- **Histogram** (`histogram`): how often a signal had each value over its time: bins fitted to the data or a fixed
+  width, with the current value marked. For temperature, speed or current distributions.
+- Tests: pattern matching and sorting, cell statistics, XY pairing and trail trimming, timeline bands from history,
+  histogram bins, each widget painted, settings round trip.
+
+#### 6c: smaller additions (`dashboard-phase6c-polish`)
+
+- **Label** (`label`): text with no signal, for headings and notes on a page (size, alignment, colour). The first
+  widget without a signal, so the properties dialog stops requiring one for this type.
+- **Sparkline** in the value widget: an optional small line of the last N seconds under the number.
+- **Several needles** on a gauge: two or three signals on one dial (actual and target, for example), each needle
+  its own colour, with a legend.
+- **Compass** (`compass`): a dial that wraps at 360°, for heading or steering angle.
+- Tests: each painted at several sizes; the label with no signal saved and reopened; several needles easing.
+
+### Phase 7: controls that send frames (not planned yet; needs a decision)
+
+Buttons, toggles, sliders and number boxes on the dashboard that write values into a DBC message and send it.
+Useful on a bench (switch a fan, set a target, wake an ECU), but **these send frames to a real vehicle**, so they
+only get built if the user decides they're wanted after phase 5. The design below is what that decision would be
+about.
+
+- **Prerequisite: a DBC signal encoder.** SavvyCAN decodes signals but can't write them into a payload. An
+  encoder has to be the exact inverse of `processAsDouble`: Intel and Motorola byte order, signed and unsigned,
+  floats, factor and offset with rounding, multiplexed signals (the multiplexor set too), and the other bits left as
+  they were. It is tested by encoding then decoding every signal type at its limits, and against frames from real
+  logs. It would be its own PR, useful elsewhere too (the Send Frames window, scripting).
+- **What gets sent:** the message's other signals keep the values from the last frame of that message seen on the
+  bus. If none has been seen, they use the DBC's start values or 0, and the dialog says which.
+- **Controls:** a button (sends once, with an optional "release" value), a toggle (sends on each change), a slider
+  and a number box (send on release, or at a set rate while held). Each shows the value it last sent.
+- **Safety:**
+  - An **Arm controls** switch that is off every time the window opens, with a clear armed state (a coloured
+    bar). Nothing sends while disarmed.
+  - Optional confirmation per control, on by default.
+  - A rate limit per control and for the whole dashboard.
+  - Periodic sending (for keep-alives) stops on disarm, on closing the window, and when the connection drops.
+  - Every frame sent goes into phase 5's event log.
+  - Sends go through `CANConManager::sendFrame` on the bus the control names. No hidden defaults.
+- Triggers still can't send frames. "When X, send Y" would be a later, separately designed step, if ever.
+
 
 ---
 
@@ -431,8 +518,8 @@ Questions 1 to 4 were never answered; phase 4 settled them with defaults, which 
 2. ~~Is log review wanted?~~ Settled: built, following the time cursor (on by default).
 3. ~~Derived signals?~~ Settled: built in phase 4.
 4. ~~One window with pages, or several?~~ Settled for now: one window with pages.
-5. **Still open:** any widget types missing from section 4.3? Phase 5 adds the DTC list and event log; phase 6 is
-   the widget pack at the end of section 5. Anything else named here joins phase 6.
+5. **Still open:** any widget types missing? Phase 5 adds the DTC list and event log, and phase 6 has twelve more
+   (section 5). Anything else named here joins phase 6; anything in phase 6 you don't need can be dropped.
 
 For phase 5:
 
@@ -442,6 +529,13 @@ For phase 5:
 7. **Clearing DTCs:** never (the plan), or later as a separate, confirmed action in the OBD-II Poller?
 8. **Alert sound:** wanted, or the banner and flash only?
 9. **Descriptions:** is a user-loaded CSV enough, or is there a manufacturer list you already have in some format?
+
+For phases 6 and 7:
+
+10. **Controls that send frames (phase 7):** wanted at all? If so, for which jobs on the bench? That decides which
+    controls come first, and whether the encoder is worth building on its own for the Send Frames window.
+11. **Order within phase 6:** reverse-engineering widgets first (6a), or the battery cell grid and analysis widgets
+    (6b)?
 
 ---
 
@@ -453,8 +547,9 @@ In order:
    in Docker" and done. Anything found becomes a fix PR into `fork-ci`.
 2. **Answer questions 6 to 9** (section 8), then build phase 5 in order: 5a (DTC list), 5b (triggers), 5c (DTC
    polling in the OBD-II Poller), then 5d if wanted. 5a and 5b can be built while the hardware checks happen.
-3. **Answer question 5** for phase 6, the widget pack.
-4. **Tidy up:** delete the merged branches `dashboard-phase1`, `dashboard-phase2-widgets`,
+3. **Phase 6**, the widget pack, after phase 5. Questions 5 and 11 trim it and set its order.
+4. **Decide on phase 7** (question 10). Nothing in it gets built without that decision.
+5. **Tidy up:** delete the merged branches `dashboard-phase1`, `dashboard-phase2-widgets`,
    `dashboard-phase3-layout` and `dashboard-phase4` (GitHub and local), and the dashboard worktree.
 
 Follow-ups left out on purpose, each small enough for its own PR if wanted:
@@ -463,10 +558,8 @@ Follow-ups left out on purpose, each small enough for its own PR if wanted:
 - A click on a dashboard graph moves the main frame list, but not graph or flow windows. Forwarding it would
   mean MainWindow passing its own `sendCenterTimeID` on, which changes how those windows sync with each other.
 - Several Dashboard windows at once (question 4), if one window with pages turns out not to be enough.
-- Controls that send frames (buttons, toggles, sliders writing DBC signals). Not planned: it needs a DBC signal
-  encoder, which SavvyCAN doesn't have, and its own safety design (armed off by default, confirmation, rate limits,
-  stopping periodic sends when the window closes). Triggers in phase 5 deliberately have no "send a frame" action
-  for the same reason.
+- Controls that send frames: written up as phase 7, waiting on a decision (question 10). Triggers in phase 5
+  deliberately have no "send a frame" action.
 - Upstream: none of this has been offered to collin80/SavvyCAN yet (FORK-CHANGES.md).
 
 Found in passing, not part of the dashboard: `DBCSignalHandler::removeSignal` and `DBCMessageHandler::removeMessage`
