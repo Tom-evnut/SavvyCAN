@@ -80,6 +80,9 @@ the request: FF (the default) reports every code the ECU has stored, 09 only tho
 that refuses 19 02 is named under the list and not asked again. Only normal addressing works for now: ECUs that put
 an address byte before the data (extended addressing, as BMW uses) can't be read yet.
 
+The Dashboard's DTC List reads the UDS ECUs listed here too, on the poller's bus, without them being added to its
+DTC Settings. It only listens: the requests still come from this window.
+
 Clearing Trouble Codes
 ----------------------
 

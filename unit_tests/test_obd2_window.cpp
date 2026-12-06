@@ -45,6 +45,7 @@ private slots:
     void testDtcTab();
     void testUdsEcus();
     void testClearCodes();
+    void testLinkState();
     void testScreenshot();
 
 signals:
@@ -715,6 +716,120 @@ void TestObd2Window::testUdsEcus()
 }
 
 // Clear Codes in ECU...: which ECU, what it does, nothing sent until confirmed, and how the ECU answered
+void TestObd2Window::testLinkState()
+{
+    //what the dashboard sees before anything is set
+    PollerStatus s = window->linkState();
+    QVERIFY(s.exists);
+    QVERIFY(!s.running);
+    QCOMPARE(s.bus, 0);
+    QVERIFY(!s.addressing29);
+    QVERIFY(s.items.isEmpty());
+    QCOMPARE(s.dtcIntervalMs, 0);
+    QVERIFY(s.udsEcus.isEmpty());
+    QVERIFY(s.startedBy.isEmpty());
+    QVERIFY(s.problem.isEmpty());
+    QVERIFY(!s.readsObdDtcs());
+    QVERIFY(!s.readsUdsDtcs());
+
+    QSignalSpy changed(window.get(), &Obd2Window::linkStateChanged);
+    QCoreApplication::processEvents();
+    changed.clear();
+
+    //a whole poll set loaded tells the dashboard once
+    QJsonObject json;
+    json["format"] = "SavvyCAN OBD-II poll set";
+    json["version"] = 1;
+    json["bus"] = 1;
+    json["items"] = QJsonArray{QJsonObject{{"ecu", "all"}, {"pid", "0x0C"}, {"intervalMs", 0}},
+                               QJsonObject{{"ecu", "all"}, {"pid", "0x05"}, {"intervalMs", 1000}}};
+    json["dtcIntervalMs"] = 5000;
+    json["udsEcus"] = QJsonArray{QJsonObject{{"name", "BCM"}, {"request", "0x7E2"}, {"reply", "0x7EA"}}};
+    json["udsStatusMask"] = "0x2F";
+    QVERIFY(window->pollSetFromJson(json));
+    QCOMPARE(changed.count(), 0); //not until the event loop runs
+    QCoreApplication::processEvents();
+    QCOMPARE(changed.count(), 1);
+    s = window->linkState();
+    QCOMPARE(s.bus, 1);
+    QCOMPARE(s.items.size(), 2);
+    QCOMPARE(s.items[0].pid, quint8(0x05)); //table order
+    QCOMPARE(s.items[0].intervalMs, 1000);
+    QCOMPARE(s.items[0].ecuReplyId, 0u);
+    QCOMPARE(s.items[1].pid, quint8(0x0C));
+    QCOMPARE(s.dtcIntervalMs, 5000);
+    QCOMPARE(s.udsEcus.size(), 1);
+    QCOMPARE(s.udsEcus[0].name, QString("BCM"));
+    QCOMPARE(s.udsEcus[0].requestId, 0x7E2u);
+    QCOMPARE(s.udsEcus[0].replyId, 0x7EAu);
+    QCOMPARE(s.udsStatusMask, quint8(0x2F));
+    QVERIFY(s.readsObdDtcs());
+    QVERIFY(s.readsUdsDtcs());
+
+    //started for a dashboard: named until the user changes the poll
+    changed.clear();
+    QVERIFY(window->startPollingFor("/cars/astra.sdash"));
+    QCoreApplication::processEvents();
+    QCOMPARE(changed.count(), 1);
+    s = window->linkState();
+    QVERIFY(s.running);
+    QCOMPARE(s.startedBy, QString("/cars/astra.sdash"));
+    QCOMPARE(window->startedBy(), QString("/cars/astra.sdash"));
+
+    //timeouts and replies change the stats, not what the dashboard shows: no signal for them
+    changed.clear();
+    const size_t before = sentFrames.size();
+    advance(100); //the first request times out, the next goes
+    QVERIFY(sentFrames.size() > before);
+    QVERIFY(window->pollerState().stats.timeouts > 0);
+    QCoreApplication::processEvents();
+    QCOMPARE(changed.count(), 0);
+
+    //each change the user makes takes the poll over
+    window->setPolled(0, 0x0D, true);
+    QVERIFY(window->startedBy().isEmpty());
+    QVERIFY(window->startPollingFor("/cars/astra.sdash")); //already running: still the dashboard's again
+    QCOMPARE(window->startedBy(), QString("/cars/astra.sdash"));
+    window->setDtcPolling(true, 10);
+    QVERIFY(window->startedBy().isEmpty());
+    window->startPollingFor("/cars/astra.sdash");
+    window->setUdsEcus({});
+    QVERIFY(window->startedBy().isEmpty());
+    window->startPollingFor("/cars/astra.sdash");
+    QTableWidgetItem *poll = window->table()->item(window->rowFor(0, 0x0D), Obd2Window::COL_POLL);
+    poll->setCheckState(Qt::Unchecked); //as a click does
+    QVERIFY(window->startedBy().isEmpty());
+    window->startPollingFor("/cars/astra.sdash");
+    window->startPolling(); //Start Polling here: the user's
+    QVERIFY(window->startedBy().isEmpty());
+    window->startPollingFor("/cars/astra.sdash");
+    changed.clear();
+    window->stopPolling();
+    QVERIFY(window->startedBy().isEmpty());
+    QCoreApplication::processEvents();
+    QVERIFY(changed.count() >= 1);
+    QVERIFY(!window->linkState().running);
+
+    //nothing to poll: not started, and not the dashboard's
+    window->setPolled(0, 0x0C, false);
+    window->setPolled(0, 0x05, false);
+    window->setDtcPolling(false);
+    QVERIFY(!window->startPollingFor("/cars/astra.sdash"));
+    QVERIFY(window->startedBy().isEmpty());
+    QVERIFY(!window->linkState().running);
+
+    //another bus or addressing is a change too, and the ECUs found go with it
+    changed.clear();
+    window->findChild<QComboBox *>("busCombo")->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    QVERIFY(changed.count() >= 1);
+    QCOMPARE(window->linkState().bus, 0);
+
+    //why nothing can be sent
+    window->setListenOnlyCheck([](int) { return true; });
+    QVERIFY(window->linkState().problem.contains("listen-only"));
+}
+
 void TestObd2Window::testClearCodes()
 {
     QList<Obd2Window::ClearTarget> targets = window->clearTargets();

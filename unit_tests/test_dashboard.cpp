@@ -209,6 +209,8 @@ private slots:
     void testDtcJ1939Tracker();
     void testDtcJ1939List();
     void testDtcClearCodes();
+    void testDtcPollerLink();
+    void testDtcPollerHints();
 
     //phase 7b: controls that send frames
     void testControlSettings();
@@ -5740,6 +5742,154 @@ void TestDashboard::testDtcJ1939List()
 }
 
 // ---------- phase 5f: clearing DTCs from the list ----------
+
+void TestDashboard::testDtcPollerLink()
+{
+    frames.clear();
+    DashboardWindow window(&frames, dbc, 2);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *list = qobject_cast<DtcListWidget *>(window.addDtcList());
+    QVERIFY(list);
+    QString error;
+    QVERIFY(window.saveFile(dir.filePath("poller.sdash"), &error));
+    QVERIFY(!window.isDirty());
+
+    //a gateway answering 19 02 on 0x7A8, which DTC Settings doesn't read
+    frames << frame(0x7A8, "075902FF03011C2F", 1000000, 1);
+    window.updatedFrames(1);
+    QVERIFY(list->rows().isEmpty());
+    QVERIFY(!window.pollerStatus().exists);
+
+    //the poller lists it: read from now on, on the poller's bus; what was there isn't read again
+    PollerStatus poller;
+    poller.exists = true;
+    poller.bus = 1;
+    poller.udsEcus = {{"Gateway", 0x7A0, 0x7A8}};
+    window.pollerChanged(poller);
+    QCOMPARE(window.pollerStatus(), poller);
+    QVERIFY(list->rows().isEmpty());
+    frames << frame(0x7A8, "075902FF04201C2F", 2000000, 1);
+    window.updatedFrames(1);
+    QCOMPARE(list->rows().count(), 1);
+    QCOMPARE(list->rows()[0].dtc.text(), QString("P0420-1C"));
+    QCOMPARE(list->rows()[0].ecu, 0x7A8u);
+    QCOMPARE(list->rows()[0].bus, 1);
+    frames << frame(0x7A8, "075902FF01711C2F", 3000000, 0); //another bus: not the poller's
+    window.updatedFrames(1);
+    QCOMPARE(list->rows().count(), 1);
+
+    //not saved, and the dashboard isn't changed by it
+    QVERIFY(!window.isDirty());
+    QVERIFY(window.currentLayout().dtc.isEmpty());
+    QCOMPARE(window.dtcSettings(), DtcSettings{});
+
+    //the tracker: normal addressing, and 29-bit IDs only in 29-bit frames
+    DtcTracker &t = window.signalHub()->dtcTracker();
+    QVERIFY(t.isLinkedReplyId(1, 0x7A8, false));
+    QVERIFY(!t.isLinkedReplyId(0, 0x7A8, false));
+    QVERIFY(!t.isLinkedReplyId(1, 0x7A8, true));
+    poller.udsEcus.append({QString(), 0x18DA58F1, 0x18DAF158});
+    window.pollerChanged(poller);
+    QVERIFY(t.isLinkedReplyId(1, 0x18DAF158, true));
+    QVERIFY(!t.isLinkedReplyId(1, 0x18DAF158, false));
+    DtcSettings addressed; //extended addressing on the extra IDs doesn't apply to the poller's
+    addressed.extendedAddressing = true;
+    t.setSettings(addressed);
+    window.updatedFrames(-2);
+    QCOMPARE(list->rows().count(), 2); //read again with the settings: both of the poller's bus-1 replies
+    t.setSettings(DtcSettings{});
+    window.updatedFrames(-2);
+    QCOMPARE(list->rows().count(), 2);
+
+    //DTC Settings shows them, not before the poller window exists
+    DtcSettingsDialog dialog(window.dtcSettings());
+    QVERIFY(dialog.pollerText().isEmpty());
+    dialog.setPollerStatus(PollerStatus{});
+    QVERIFY(dialog.pollerText().isEmpty());
+    dialog.setPollerStatus(poller);
+    QCOMPARE(dialog.pollerText(), QString("From the OBD-II Poller (bus 1, not saved): Gateway 0x7A8, 0x18DAF158"));
+    PollerStatus none;
+    none.exists = true;
+    QCOMPARE(DtcSettingsDialog::pollerIdsText(none), QString("From the OBD-II Poller: no UDS ECUs listed there."));
+
+    //listed no more: no longer read, and what's in the list stays
+    window.pollerChanged(none);
+    const int before = int(list->rows().count());
+    frames << frame(0x7A8, "075902FF03001C2F", 4000000, 1);
+    window.updatedFrames(1);
+    QCOMPARE(int(list->rows().count()), before);
+    QVERIFY(!window.isDirty());
+}
+
+void TestDashboard::testDtcPollerHints()
+{
+    DtcSettings defaults;
+    PollerStatus p;
+    for (const QString &source : {"all", "obd", "uds", "kwp", "j1939"})
+        QVERIFY(DtcListWidget::pollerHints(source, p, defaults).isEmpty()); //no poller: nothing to say
+    p.exists = true;
+    QVERIFY(DtcListWidget::pollerHints("obd", p, defaults).isEmpty()); //a poller that reads no codes
+
+    p.dtcIntervalMs = 5000;
+    p.udsEcus = {{"Gateway", 0x7A0, 0x7A8}};
+    QVERIFY(DtcListWidget::pollerHints("all", p, defaults).isEmpty());
+    QCOMPARE(DtcListWidget::pollerHints("obd", p, defaults),
+             QStringList{"The OBD-II Poller also reads UDS (1 ECU) codes; this list shows OBD-II codes only (Properties)."});
+    QCOMPARE(DtcListWidget::pollerHints("uds", p, defaults),
+             QStringList{"The OBD-II Poller also reads OBD-II codes; this list shows UDS codes only (Properties)."});
+    p.udsEcus.append({"BCM", 0x7A1, 0x7A9});
+    QCOMPARE(DtcListWidget::pollerHints("j1939", p, defaults),
+             QStringList{"The OBD-II Poller also reads OBD-II and UDS (2 ECUs) codes; this list shows J1939 codes only "
+                         "(Properties)."});
+    QCOMPARE(DtcListWidget::pollerHints("kwp", p, defaults).first(),
+             QString("The OBD-II Poller also reads OBD-II and UDS (2 ECUs) codes; this list shows KWP2000 codes only "
+                     "(Properties)."));
+
+    //DTC Settings not reading the poller's OBD-II replies
+    DtcSettings no11 = defaults;
+    no11.obd11Bit = false;
+    QCOMPARE(DtcListWidget::pollerHints("all", p, no11),
+             QStringList{"The OBD-II Poller asks 0x7DF, but DTC Settings doesn't read 0x7E8-0x7EF."});
+    QCOMPARE(DtcListWidget::pollerHints("obd", p, no11).size(), 2);
+    QCOMPARE(DtcListWidget::pollerHints("uds", p, no11).size(), 1); //a UDS list doesn't show OBD-II codes anyway
+    no11.extraIds = {{0x7E0, 0x7EF}};
+    QVERIFY(DtcListWidget::pollerHints("all", p, no11).isEmpty()); //read as extra IDs
+    p.addressing29 = true;
+    QVERIFY(DtcListWidget::pollerHints("all", p, no11).isEmpty());
+    DtcSettings no29 = defaults;
+    no29.obd29Bit = false;
+    QCOMPARE(DtcListWidget::pollerHints("all", p, no29),
+             QStringList{"The OBD-II Poller asks 0x18DB33F1, but DTC Settings doesn't read 0x18DAF1xx."});
+    p.dtcIntervalMs = 0; //only UDS codes read: nothing about OBD-II addressing
+    QVERIFY(DtcListWidget::pollerHints("all", p, no29).isEmpty());
+
+    //in the window: a list showing OBD-II only, with the poller reading UDS codes
+    frames = dtcFrames();
+    DashboardWindow window(&frames, dbc, 1);
+    window.resize(1000, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *list = qobject_cast<DtcListWidget *>(window.addDtcList());
+    QVERIFY(list);
+    QVERIFY(list->pollerHints().isEmpty());
+    PollerStatus status;
+    status.exists = true;
+    status.udsEcus = {{"Gateway", 0x7A0, 0x7A8}};
+    window.pollerChanged(status);
+    QVERIFY(list->pollerHints().isEmpty()); //an "all" list shows them
+    DashWidgetConfig cfg = list->config();
+    cfg.setDtcSource("obd");
+    list = qobject_cast<DtcListWidget *>(window.applyConfig(list, cfg));
+    QCOMPARE(list->pollerHints().size(), 1);
+    list->resize(700, 300);
+    QVERIFY(!list->grab().isNull()); //rows and the hint line
+    cfg.setDtcSource("kwp"); //no KWP2000 codes: the empty text and the hint
+    list = qobject_cast<DtcListWidget *>(window.applyConfig(list, cfg));
+    QVERIFY(list->rows().isEmpty());
+    QCOMPARE(list->pollerHints().size(), 1);
+    QVERIFY(!list->grab().isNull());
+}
 
 void TestDashboard::testDtcClearCodes()
 {

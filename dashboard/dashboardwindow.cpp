@@ -686,9 +686,24 @@ DtcSettings DashboardWindow::dtcSettings() const
     return hub->dtcTracker().settings();
 }
 
+PollerStatus DashboardWindow::pollerStatus() const
+{
+    return hub->dtcTracker().poller();
+}
+
+void DashboardWindow::pollerChanged(const PollerStatus &status)
+{
+    if (status == hub->dtcTracker().poller()) return;
+    //nothing is read again: what's listed stays, and replies from now on use the new IDs
+    hub->dtcTracker().setPoller(status);
+    for (DashWidget *w : allWidgets())
+        if (qobject_cast<DtcListWidget *>(w)) w->update();
+}
+
 void DashboardWindow::editDtcSettings()
 {
     DtcSettingsDialog dialog(dtcSettings(), this);
+    dialog.setPollerStatus(hub->dtcTracker().poller());
     if (dialog.exec() != QDialog::Accepted) return;
     if (dialog.settings() == dtcSettings() && dtcError.isEmpty()) return;
     setDtcSettings(dialog.settings());

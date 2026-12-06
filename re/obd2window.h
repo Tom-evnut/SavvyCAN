@@ -9,6 +9,7 @@
 
 #include "bus_protocols/obd2_poller.h"
 #include "bus_protocols/dtc_decode.h"
+#include "dashboard/pollerlink.h"
 #include <QDateTime>
 
 class QCheckBox;
@@ -34,6 +35,10 @@ class Obd2ClearDialog;
  * The window only talks to the poller through call() and the poller's signals, keeping a copy of its state, so
  * runPollerInThread() can move the poller to a thread of its own (SavvyCAN does; the tests mostly don't, and then
  * every call is direct).
+ *
+ * A dashboard follows what the window does through linkState() and linkStateChanged() (MainWindow passes it on), so
+ * its DTC list reads the UDS ECUs listed here without them being typed twice. The dashboard never sends: anything it
+ * asks for goes through this window and the poller's allowlist.
  */
 class Obd2Window : public QDialog
 {
@@ -140,6 +145,17 @@ public:
     Obd2ClearDialog *clearDialog() const { return openDialog; } //the one open, if any
     static QString nrcText(quint8 code); //a negative response code in words
 
+    //For a dashboard: what the poller is set to and doing. linkStateChanged() follows any change to it (coalesced:
+    //a Load Poll Set gives one).
+    PollerStatus linkState() const;
+    //Starts polling for a dashboard (its .sdash path), as Start Polling does; false when there's nothing to poll.
+    //startedBy() names it until the user changes the poll or starts or stops it here.
+    bool startPollingFor(const QString &dashboardPath);
+    QString startedBy() const { return pollStartedBy; }
+
+signals:
+    void linkStateChanged();
+
 public slots:
     void discover();
     void startPolling();
@@ -201,6 +217,9 @@ private:
     bool isObdReplyId(quint32 id) const;
     QString functionalText() const; //the functional request ID, "0x7DF"
     void openClearDialog(const ClearTarget &chosen);
+    bool askPollerToStart(); //startPolling without the bookkeeping; false when nothing is ticked
+    void pollChanged();      //a change to the poll: no longer the dashboard's, and the dashboard is told
+    void scheduleLinkUpdate();
     void setClearNote(const QString &text);
     //Runs f on the poller's thread: at once when that's this thread, else queued
     template <typename F> void call(F f) { QMetaObject::invokeMethod(poller, f, Qt::AutoConnection); }
@@ -214,6 +233,8 @@ private:
     GraphOpener graphOpener;
     std::function<bool()> clockCheck;
     bool updatingTable = false;
+    QString pollStartedBy;
+    bool linkUpdatePending = false;
 
     QComboBox *cbBus;
     QComboBox *cbAddressing;

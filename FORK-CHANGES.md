@@ -37,6 +37,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 7c: sliders and number boxes that send a value (once when let go, or while held), and a keep-alive that sends a message every N ms | `dashboard-phase7c-values`, merged as `de68944` (#41) | not offered yet |
 | Dashboard keep-alive rolling counter: a signal's value `counter` goes up one step with each frame sent | `keepalive-counter` | not offered yet |
 | Signal dashboard, phase 8: layouts written by AI: the `.sdash` format written down (spec, JSON Schema, examples), Copy Signal List for AI, and Paste Layout, a forgiving import that repairs and reports before applying | `dashboard-ai-layouts` | not offered yet |
+| Signal dashboard, phase 9a: the dashboard follows the OBD-II Poller: DTC lists read the UDS ECUs listed in the poller (on its bus, not saved, shown in DTC Settings) and say when their filter or DTC Settings hides what the poller reads | `dashboard-poller-link` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -174,6 +175,21 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-06: The dashboard follows the OBD-II Poller (`dashboard-poller-link`, dashboard phase 9a)
+
+- Found on the Astra J test: a UDS ECU's reply ID had to be typed in the poller's UDS ECUs table and again in the
+  dashboard's DTC Settings. Now the dashboard's DTC lists read the UDS ECUs listed in the poller, on the poller's
+  bus, while they're listed. They aren't saved with the dashboard, and **Options > DTC Settings** shows them.
+- A DTC list says so in a grey line when its **Codes from** leaves out codes the poller reads, or when DTC Settings
+  doesn't read the poller's OBD-II replies (0x7E8-0x7EF or 0x18DAF1xx unticked).
+- Underneath: the poller window reports its state (`Obd2Window::linkState()`, `linkStateChanged()`, coalesced, not
+  sent for every reply) and remembers when a dashboard started the poll (`startPollingFor()`) until the user changes
+  it; MainWindow passes the state to `DashboardWindow::pollerChanged()`. The dashboard still sends nothing. The plan
+  for the rest (Read DTCs from the dashboard, the poll set in the `.sdash`) is `docs/dashboard-poller-plan.md`.
+- **Checked:** `TestDashboard` 158, `TestObd2Window` 30 and `TestObd2Poller` 32 tests under AddressSanitizer and
+  UBSan in the `savvycan-test:qt6.10` image; the app's changed files (MainWindow included) compile. Not yet tried on
+  a car.
 
 ### 2026-12-06: Dashboard layouts written by AI (`dashboard-ai-layouts`, dashboard phase 8)
 

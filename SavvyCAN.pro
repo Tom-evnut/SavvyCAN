@@ -267,6 +267,7 @@ HEADERS  += mainwindow.h \
     dashboard/dashcontrols.h \
     dashboard/dashtriggerdialog.h \
     dashboard/dtctracker.h \
+    dashboard/pollerlink.h \
     bus_protocols/dtc_decode.h \
     dashboard/dashexpr.h \
     dashboard/dashgauges.h \

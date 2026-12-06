@@ -26,6 +26,10 @@ public:
     bool canClear(int row) const;
     //asks for the OBD-II Poller's clear dialog for that row's ECU; nothing is sent from the dashboard
     void requestClear(int row);
+    //lines shown under the list when it can't show what the OBD-II Poller reads: its source filter leaves those
+    //codes out, or DTC Settings doesn't read the poller's OBD-II replies
+    QStringList pollerHints() const;
+    static QStringList pollerHints(const QString &dtcSource, const PollerStatus &poller, const DtcSettings &settings);
 
 signals:
     void clearRequested(int bus, quint32 ecu, bool uds);
@@ -54,6 +58,11 @@ public:
     void setExtraIdsText(const QString &text); //for tests
     void setDescriptionsFile(const QString &path);
     QString descriptionsStatus() const; //"312 descriptions", or why the file can't be read
+    //the reply IDs read from the OBD-II Poller's UDS ECUs (not saved); hidden before the poller window exists
+    void setPollerStatus(const PollerStatus &poller);
+    QString pollerText() const;
+    //"From the OBD-II Poller (bus 1, not saved): BCM 0x7EA, 0x18DAF158"; empty before the poller window exists
+    static QString pollerIdsText(const PollerStatus &poller);
 
 public slots:
     void accept() override;
@@ -66,6 +75,7 @@ private:
     QLineEdit *extraEdit;
     QCheckBox *extendedCheck;
     QCheckBox *j1939Check;
+    QLabel *pollerLabel;
     QLineEdit *fileEdit;
     QLabel *fileStatus;
     QLabel *errorLabel;

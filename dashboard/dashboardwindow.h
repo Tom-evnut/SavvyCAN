@@ -79,6 +79,9 @@ public:
     void setDtcSettings(const DtcSettings &settings);
     DtcSettings dtcSettings() const;
     DashWidget *addDtcList(); //what Add > DTC List does: no signal to pick
+    //what the OBD-II Poller is doing (MainWindow passes on Obd2Window::linkState()): the DTC lists read the UDS ECUs
+    //listed there and say when they can't show what it reads. Not saved; the dashboard sends nothing.
+    PollerStatus pollerStatus() const;
     DashWidget *addEventLog();
     DashWidget *addWidgetOfType(const QString &type); //default size, first free space, no signal
 
@@ -163,6 +166,7 @@ public slots:
     void gotCenterTimeID(uint32_t id, double seconds);
     //CANConManager::connectionStatusUpdated: a control's bus that can no longer send disarms the controls
     void connectionsChanged();
+    void pollerChanged(const PollerStatus &status);
 
 signals:
     //a click on one of the dashboard's graphs, for the frame list and other windows to follow

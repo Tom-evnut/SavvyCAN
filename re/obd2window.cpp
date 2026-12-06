@@ -23,6 +23,7 @@
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QThread>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -112,7 +113,12 @@ void Obd2Window::runPollerInThread()
 
 void Obd2Window::stateUpdated(const Obd2Poller::State &newState)
 {
+    //stats change with every reply: the dashboard only hears of what it shows
+    bool linkChanged = newState.running != state.running || newState.ecus.size() != state.ecus.size();
+    for (int i = 0; !linkChanged && i < newState.ecus.size(); i++)
+        linkChanged = newState.ecus[i].replyId != state.ecus[i].replyId;
     state = newState;
+    if (linkChanged) scheduleLinkUpdate();
     updateControls();
     statsChanged();
     updateDtcStatus(); //an ECU may have refused a DTC mode
@@ -561,6 +567,7 @@ void Obd2Window::rebuildTable()
 
 void Obd2Window::setPolled(quint32 ecuReplyId, quint8 pid, bool polled, int intervalMs)
 {
+    pollChanged();
     int row = rowFor(ecuReplyId, pid);
     updatingTable = true;
     if (row < 0) row = addRow(ecuReplyId, pid, polled, intervalMs);
@@ -590,6 +597,7 @@ void Obd2Window::tableChanged()
 {
     if (updatingTable) return;
     applyPollList();
+    pollChanged();
 }
 
 void Obd2Window::updateControls()
@@ -645,6 +653,7 @@ void Obd2Window::busChanged()
     cbVinEcu->clear();
     rebuildTable();
     updateWarning();
+    pollChanged();
 }
 
 void Obd2Window::addressingChanged()
@@ -655,6 +664,7 @@ void Obd2Window::addressingChanged()
     clearDtcList(); //another bus or addressing: other ECUs
     cbVinEcu->clear();
     rebuildTable();
+    pollChanged();
 }
 
 void Obd2Window::rateChanged(int perSecond)
@@ -693,6 +703,21 @@ void Obd2Window::discoveryFinished()
 
 void Obd2Window::startPolling()
 {
+    pollStartedBy.clear(); //started here: the user's
+    askPollerToStart();
+    scheduleLinkUpdate();
+}
+
+bool Obd2Window::startPollingFor(const QString &dashboardPath)
+{
+    const bool started = askPollerToStart();
+    if (started) pollStartedBy = dashboardPath;
+    scheduleLinkUpdate();
+    return started;
+}
+
+bool Obd2Window::askPollerToStart()
+{
     applyPollList();
     bool any = false;
     for (int row = 0; row < pidTable->rowCount(); row++)
@@ -702,16 +727,62 @@ void Obd2Window::startPolling()
     if (!any && !ckDtcPolling->isChecked())
     {
         lblStatus->setText(tr("Tick the PIDs to poll, or Read DTCs while polling, first."));
-        return;
+        return false;
     }
     call([p = poller]() { p->start(); });
     updateControls();
+    return true;
 }
 
 void Obd2Window::stopPolling()
 {
     call([p = poller]() { p->stop(); });
+    pollStartedBy.clear();
     updateControls();
+    scheduleLinkUpdate();
+}
+
+void Obd2Window::pollChanged()
+{
+    pollStartedBy.clear(); //the user has made it their own
+    scheduleLinkUpdate();
+}
+
+void Obd2Window::scheduleLinkUpdate()
+{
+    if (linkUpdatePending) return;
+    linkUpdatePending = true;
+    QTimer::singleShot(0, this, [this]() {
+        linkUpdatePending = false;
+        emit linkStateChanged();
+    });
+}
+
+PollerStatus Obd2Window::linkState() const
+{
+    PollerStatus s;
+    s.exists = true;
+    s.running = state.running;
+    s.bus = currentBus();
+    s.addressing29 = addressingMode() == Obd2Poller::Addressing::Extended29Bit;
+    for (int row = 0; row < pidTable->rowCount(); row++)
+    {
+        QTableWidgetItem *poll = pidTable->item(row, COL_POLL);
+        if (poll->checkState() != Qt::Checked) continue;
+        PollerStatus::Item item;
+        item.ecuReplyId = poll->data(ROLE_ECU).toUInt();
+        item.pid = quint8(poll->data(ROLE_PID).toUInt());
+        item.intervalMs = qMax(0, pidTable->item(row, COL_INTERVAL)->text().toInt());
+        s.items.append(item);
+    }
+    for (const Obd2Poller::Ecu &ecu : state.ecus) s.ecus.append(ecu.replyId);
+    s.dtcIntervalMs = ckDtcPolling->isChecked() ? spinDtcSeconds->value() * 1000 : 0;
+    for (const Obd2Poller::UdsEcu &ecu : udsEcus()) s.udsEcus.append({ecu.name, ecu.requestId, ecu.replyId});
+    s.udsStatusMask = quint8(udsMaskEdit->text().toUInt(nullptr, 16) & 0xFF);
+    s.startedBy = pollStartedBy;
+    if (cbBus->count() == 0) s.problem = tr("No bus is open.");
+    else if (listenOnlyCheck && listenOnlyCheck(s.bus)) s.problem = tr("Bus %1 is listen-only.").arg(s.bus);
+    return s;
 }
 
 void Obd2Window::readVin()
@@ -975,6 +1046,7 @@ void Obd2Window::dtcSettingsChanged()
 {
     const int ms = ckDtcPolling->isChecked() ? spinDtcSeconds->value() * 1000 : 0;
     call([p = poller, ms]() { p->setDtcInterval(ms); });
+    pollChanged();
 }
 
 void Obd2Window::readDtcs()
@@ -1176,6 +1248,7 @@ void Obd2Window::udsEcusChanged()
         p->setUdsStatusMask(statusMask);
         p->setUdsEcus(ecus);
     });
+    pollChanged();
 
 }
 

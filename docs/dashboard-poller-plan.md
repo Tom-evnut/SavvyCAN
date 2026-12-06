@@ -314,7 +314,15 @@ All from and into `fork-ci`, one PR each, in this order. Tests run in the `savvy
 ASan/UBSan, as the earlier phases; Fork Build CI (Linux, Windows, unit tests) before merging. Files in the worktree
 are CRLF, the repo stores LF. Nothing under `test/obd2-data` is touched (private car logs).
 
-### 9a: the link, and the dashboard follows the poller (`dashboard-poller-link`)
+### 9a: the link, and the dashboard follows the poller (`dashboard-poller-link`, built 2026-12-06)
+
+As built: `PollerStatus` in `dashboard/pollerlink.h`; `Obd2Window::linkState()`, `linkStateChanged()` (coalesced;
+the poller's state only counts when running or the ECUs found change, not for stats), `startPollingFor()` and
+`startedBy()`; `MainWindow::obd2LinkChanged()`; `DashboardWindow::pollerChanged()` / `pollerStatus()`;
+`DtcTracker::setPoller()` / `isLinkedReplyId()`; `DtcListWidget::pollerHints()`; the DTC Settings line
+(`DtcSettingsDialog::pollerIdsText()`). The `PollerLink` set of functions (section 4) waits for 9b, its first user. Tests: `TestObd2Window::testLinkState`,
+`TestDashboard::testDtcPollerLink` and `testDtcPollerHints` (`TestDashboard` 158, `TestObd2Window` 30, `TestObd2Poller`
+32, under ASan/UBSan).
 
 - `dashboard/pollerlink.h`; `Obd2Window::linkStateChanged`, `linkState()`, `startedBy`; `MainWindow::obd2WindowCreate()`
   and the wiring in `showDashboard()`; `DashboardWindow::setPollerLink()` / `pollerChanged()`.

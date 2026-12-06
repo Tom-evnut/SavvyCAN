@@ -221,7 +221,9 @@ DM1 about once a second; when its DM1 stops for 3 seconds of log time its active
 the reply there. While reviewing, the list shows the codes as they stood at that moment.
 
 In **Properties**, **Show** can hide codes that are no longer present, and **Codes from** can show only OBD-II,
-UDS, KWP2000 or J1939 codes.
+UDS, KWP2000 or J1939 codes. When the OBD-II Poller reads codes that the list's **Codes from** leaves out (for
+example it reads UDS ECUs and the list shows OBD-II only), or reads OBD-II codes on reply IDs that DTC Settings
+doesn't read, a grey line under the list says so.
 
 The list works on a loaded log too: open a log of a diagnostic session and every code reported in it is listed.
 
@@ -235,6 +237,9 @@ file.
   you untick them. **More reply IDs** adds other ECUs' reply IDs in hex, as single IDs or ranges, for example
   `0x7A8-0x7AF, 0x6F1`. Tick **Extended addressing** when those ECUs put an address byte first. KWP2000 replies
   are read on the same IDs.
+- **From the OBD-II Poller**: the UDS ECUs listed in the poller's DTCs tab are read too, on the poller's bus, for
+  as long as they're listed there, so their reply IDs don't have to be typed twice. They aren't saved with the
+  dashboard; the line shows which are read now. Codes already in the list stay when the poller's list changes.
 - **J1939**: DM1 and DM2 from any ECU on a 29-bit bus are read unless you untick it.
 - **Descriptions**: a CSV file of code descriptions. SavvyCAN doesn't come with any, so use one from your
   manufacturer or make your own. Each line is `code,description`, or `code,description,ECU` for text that only

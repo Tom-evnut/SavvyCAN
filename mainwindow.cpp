@@ -3045,9 +3045,18 @@ void MainWindow::showObd2Window()
         obd2Window->setGraphOpener([this](int bus, const QList<Obd2Window::GraphSignal> &sigs, QString *error) {
             return graphObd2Signals(bus, sigs, error);
         });
+        //the dashboard follows what the poller does (it reads the UDS ECUs listed here); it never sends
+        connect(obd2Window, &Obd2Window::linkStateChanged, this, &MainWindow::obd2LinkChanged);
+        obd2LinkChanged();
     }
     raiseChildWindow(obd2Window);
     obd2Window->raise();
+}
+
+//What the OBD-II Poller is doing, for the dashboard's DTC lists (docs/dashboard-poller-plan.md)
+void MainWindow::obd2LinkChanged()
+{
+    if (dashboardWindow && obd2Window) dashboardWindow->pollerChanged(obd2Window->linkState());
 }
 
 //Loads the DBC file the OBD-II Poller wrote and attaches it to its bus. A copy already loaded from that file is used
@@ -3281,6 +3290,7 @@ void MainWindow::showDashboard()
             }
             return startContinuousLogging(path);
         });
+        obd2LinkChanged(); //a poller opened before the dashboard
     }
     raiseChildWindow(dashboardWindow);
 }
