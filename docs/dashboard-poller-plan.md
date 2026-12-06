@@ -34,7 +34,7 @@ The dashboard's DTC list stays empty until step 1 is done, and nothing says why 
 | Dashboard window | One `DashboardWindow`, made on first use. Closing it only hides it (`hideEvent` disarms controls); New and Open replace the layout in the same window | So "the dashboard closes" means a non-spontaneous hide, and "another one opens" means New, Open or Paste Layout (replace) |
 | Unknown `.sdash` keys | `DashLayout::extra` | Older SavvyCAN builds keep a new top-level key and write it back, so adding one needs no format version bump |
 
-## 3. Decisions this plan takes (and the questions in section 10 can change)
+## 3. Decisions this plan takes (confirmed by the answers in section 10)
 
 - **The dashboard still never sends a frame for polling.** Everything below goes through the OBD-II Poller window and
   its `Obd2Poller`, with the same allowlist. The dashboard only asks, as Clear Codes already does.
@@ -274,38 +274,38 @@ Only while live (not in log review, not with a loaded log and no connection):
   else the dashboard's is kept and the pasted one reported. Replace: the pasted set replaces it. Never starts polling.
 - Schema test: `$defs/obd2` keys equal what `DashLayoutImport` accepts; the spec has the section.
 
-## 10. Open questions for the user
+## 10. Questions for the user (answered 2026-12-06)
 
-Each has a recommendation; the phases are built with it unless the user picks otherwise.
+All twelve were answered on 2026-12-06, each with the recommended answer below; the phases are built to them.
 
 1. **On opening a dashboard with a poll set: ask, always start, or a per-file setting?**
-   Recommended: **ask, with a bar (not a modal dialog), and an "Always start this file's polling on this computer"
+   Answered: **ask, with a bar (not a modal dialog), and an "Always start this file's polling on this computer"
    box** remembered locally, keyed by path and poll-set hash. Never a setting inside the file.
 2. **When the dashboard starts polling, should the poller window open?**
-   Recommended: **yes, behind the dashboard (not raised)**, plus a polling line with Stop in the dashboard's status
+   Answered: **yes, behind the dashboard (not raised)**, plus a polling line with Stop in the dashboard's status
    bar. Alternative: keep it hidden until Show Poller.
 3. **The poller is already running a different set: what's the default?**
-   Recommended: **Add to Current Poll** when the bus and addressing match (union, shorter intervals); Replace or Not
+   Answered: **Add to Current Poll** when the bus and addressing match (union, shorter intervals); Replace or Not
    Now otherwise; say nothing when the running set already covers the dashboard's.
 4. **When the dashboard closes or another file opens, stop the poll it started?**
-   Recommended: **yes, unless the user changed or restarted it in the poller window since**; never stop a poll the
+   Answered: **yes, unless the user changed or restarted it in the poller window since**; never stop a poll the
    user started themselves. Minimising doesn't count as closing.
 5. **Which UDS reply IDs from the poller does the dashboard read, and when?**
-   Recommended: **every UDS ECU listed in the poller, on the poller's bus only, while listed** (polling or not), not
+   Answered: **every UDS ECU listed in the poller, on the poller's bus only, while listed** (polling or not), not
    saved, shown in DTC Settings.
 6. **Read DTCs Now from the dashboard with nothing discovered: discover first?**
-   Recommended: **yes**, discovery is Mode 01 PID 00 (read-only), then one read.
+   Answered: **yes**, discovery is Mode 01 PID 00 (read-only), then one read.
 7. **Read DTCs Now with the poller stopped and the dashboard holding its own poll set: load the dashboard's set
-   first?** Recommended: **yes** (bus and UDS ECUs from the dashboard), without starting PID polling.
+   first?** Answered: **yes** (bus and UDS ECUs from the dashboard), without starting PID polling.
 8. **Offer to poll when a file has PID signals but no `obd2` key, and with what interval?**
-   Recommended: **yes, offer the derived set in the same bar; interval 0** (in turn, spread by the rate limit: on the
+   Answered: **yes, offer the derived set in the same bar; interval 0** (in turn, spread by the rate limit: on the
    Astra's 5 PIDs at 20 requests a second that's about 4 updates a second each). Nothing written until saved.
 9. **A button in the dashboard to Make DBC when the layout's OBD DBC is missing?** It writes and loads a file, and
-   sends nothing. Recommended: **yes, as optional phase 9f**; until then the tooltip points to Make DBC....
-10. **Can a file say `"onOpen": "off"`?** Recommended: **yes**, "ask" and "off" only. No value starts polling.
-11. **Polling and Read DTCs from the dashboard in log review?** Recommended: **disabled in log review** (the screen
+   sends nothing. Answered: **yes, as optional phase 9f**; until then the tooltip points to Make DBC....
+10. **Can a file say `"onOpen": "off"`?** Answered: **yes**, "ask" and "off" only. No value starts polling.
+11. **Polling and Read DTCs from the dashboard in log review?** Answered: **disabled in log review** (the screen
     shows the past), allowed while paused and in edit mode.
-12. **A trigger action "start polling" or "read DTCs"?** Recommended: **no.** Triggers stay free of anything that
+12. **A trigger action "start polling" or "read DTCs"?** Answered: **no.** Triggers stay free of anything that
     sends, directly or through the poller.
 
 ## 11. Phases

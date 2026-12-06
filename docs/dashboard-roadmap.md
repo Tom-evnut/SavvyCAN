@@ -31,7 +31,7 @@ playback graph fix.
 | 6c: label, sparkline, several needles, compass | Merged: #35 → `1531618` (2026-12-05). 125/125 under ASan/UBSan; Fork Build CI passed (Linux, Windows, unit tests). Not yet tried with a live bus |
 | 7: controls that send frames | Decided 2026-12-06 (question 10): build it as 7a (DBC signal encoder), 7b (arming, sender, buttons and toggles) and 7c (sliders, number boxes, keep-alive), CAN and CAN FD. 7a merged: #39 → `a9d26b1` (2026-12-06), `TestDbcEncode` 17, with two decoder fixes and a loader fix; Fork Build CI passed. 7b merged: #40 → `f263cbf` (2026-12-06), `TestDashboard` 140; Fork Build CI passed. 7c merged: #41 → `de68944` (2026-12-06), `TestDashboard` 147; Fork Build CI passed. Keep-alive rolling counter on `keepalive-counter`. Not yet tried on a bus |
 | 8: layouts written by AI (format spec and schema, Copy Signal List for AI, Paste Layout) | Built on `dashboard-ai-layouts` (2026-12-06, from `0c1ba44`): `TestDashboard` 156 under ASan/UBSan. Not yet tried with a real chat's output |
-| 9: the dashboard brings its OBD-II polling with it (poll set in the `.sdash`, live UDS reply IDs, Read DTCs from the DTC list, hints) | Planned 2026-12-06 in `docs/dashboard-poller-plan.md`, after the Astra J test; waiting on its open questions (its section 10). Nothing built |
+| 9: the dashboard brings its OBD-II polling with it (poll set in the `.sdash`, live UDS reply IDs, Read DTCs from the DTC list, hints) | Planned 2026-12-06 in `docs/dashboard-poller-plan.md`, after the Astra J test; its twelve questions answered the same day, all as recommended. Nothing built yet: 9a and 9b first |
 
 ---
 
@@ -994,7 +994,7 @@ For phases 6 and 7:
     (on/off, target values, keep-alive, momentary), safety as planned, CAN and CAN FD. See phase 7 in section 5.
 11. ~~Order within phase 6?~~ Settled: 6a, 6b, then 6c, all merged.
 
-For phase 9: twelve questions, each with a recommended answer, in `docs/dashboard-poller-plan.md` section 10.
+For phase 9 (answered 2026-12-06): twelve questions in `docs/dashboard-poller-plan.md` section 10, all answered as recommended.
 
 ---
 
@@ -1012,7 +1012,7 @@ In order:
 4. **Phase 7 (decided):** 7a, 7b and 7c merged: phase 7 is done. Then try them on the CAN FD bench (section 7).
 5. **Phase 8 (built):** ask an AI or two for layouts from a real DBC's signal list and paste them; anything the
    import should forgive and doesn't becomes a fix. An MCP server stays a possible later step (phase 8).
-6. **Phase 9 (planned):** answer the questions in `docs/dashboard-poller-plan.md` section 10, then build 9a and 9b
+6. **Phase 9 (planned, questions answered):** build 9a and 9b (`docs/dashboard-poller-plan.md`)
    first (they fix the two things the Astra J test found awkward), then 9c to 9e.
 7. **Tidy up:** delete the merged branches of phases 1 to 6 (`dashboard-phase1` to `dashboard-phase6c-polish`,
    `obd2-dtc-polling`, `obd2-uds-dtcs`, `obd2-dtc-clear`; GitHub and local) and their worktrees.
