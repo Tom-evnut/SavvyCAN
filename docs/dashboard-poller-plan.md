@@ -321,8 +321,8 @@ the poller's state only counts when running or the ECUs found change, not for st
 `startedBy()`; `MainWindow::obd2LinkChanged()`; `DashboardWindow::pollerChanged()` / `pollerStatus()`;
 `DtcTracker::setPoller()` / `isLinkedReplyId()`; `DtcListWidget::pollerHints()`; the DTC Settings line
 (`DtcSettingsDialog::pollerIdsText()`). The `PollerLink` set of functions (section 4) waits for 9b, its first user. Tests: `TestObd2Window::testLinkState`,
-`TestDashboard::testDtcPollerLink` and `testDtcPollerHints` (`TestDashboard` 158, `TestObd2Window` 30, `TestObd2Poller`
-32, under ASan/UBSan).
+`TestDashboard::testDtcPollerLink` and `testDtcPollerHints` (`TestDashboard` 162 with the clock fix merged in,
+`TestObd2Window` 30, `TestObd2Poller` 32, under ASan/UBSan).
 
 - `dashboard/pollerlink.h`; `Obd2Window::linkStateChanged`, `linkState()`, `startedBy`; `MainWindow::obd2WindowCreate()`
   and the wiring in `showDashboard()`; `DashboardWindow::setPollerLink()` / `pollerChanged()`.
@@ -345,7 +345,7 @@ note for `PollerNoteMs` (10 s) that follows the poller's DTC status; `DtcListWid
 space) and empty-state links, refused in log review. Loading the dashboard's own poll set first (question 7) waits
 for 9c. The allowlist was already pinned by `TestObd2Poller::testOnlyReadOnlyServices`, so no poller test was added.
 Tests: `TestObd2Window::testReadDtcsForDashboard`, `testDtcPollingForDashboard`, `TestDashboard::testDtcReadFromDashboard`
-(`TestDashboard` 159, `TestObd2Window` 32, `TestObd2Poller` 32, under ASan/UBSan).
+(`TestDashboard` 163 with the clock fix merged in, `TestObd2Window` 32, `TestObd2Poller` 32, under ASan/UBSan).
 
 - The DTC list's menu on rows and empty space; empty-state links; `Obd2Window::readDtcsFromDashboard()` (discover,
   then read; load the dashboard's set when stopped, once 9c exists — until then the poller's current set); the status
