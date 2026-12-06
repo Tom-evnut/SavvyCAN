@@ -31,7 +31,7 @@ playback graph fix.
 | 6c: label, sparkline, several needles, compass | Merged: #35 → `1531618` (2026-12-05). 125/125 under ASan/UBSan; Fork Build CI passed (Linux, Windows, unit tests). Not yet tried with a live bus |
 | 7: controls that send frames | Decided 2026-12-06 (question 10): build it as 7a (DBC signal encoder), 7b (arming, sender, buttons and toggles) and 7c (sliders, number boxes, keep-alive), CAN and CAN FD. 7a merged: #39 → `a9d26b1` (2026-12-06), `TestDbcEncode` 17, with two decoder fixes and a loader fix; Fork Build CI passed. 7b merged: #40 → `f263cbf` (2026-12-06), `TestDashboard` 140; Fork Build CI passed. 7c merged: #41 → `de68944` (2026-12-06), `TestDashboard` 147; Fork Build CI passed. Keep-alive rolling counter on `keepalive-counter`. Not yet tried on a bus |
 | 8: layouts written by AI (format spec and schema, Copy Signal List for AI, Paste Layout) | Built on `dashboard-ai-layouts` (2026-12-06, from `0c1ba44`): `TestDashboard` 156 under ASan/UBSan. Not yet tried with a real chat's output |
-| 9: the dashboard brings its OBD-II polling with it (poll set in the `.sdash`, live UDS reply IDs, Read DTCs from the DTC list, hints) | Planned 2026-12-06 in `docs/dashboard-poller-plan.md`, after the Astra J test; its twelve questions answered the same day, all as recommended. 9a (the link, live UDS reply IDs, hints) built on `dashboard-poller-link` (2026-12-06, from `5ef4589`): `TestDashboard` 158, `TestObd2Window` 30, `TestObd2Poller` 32 under ASan/UBSan; 9b next |
+| 9: the dashboard brings its OBD-II polling with it (poll set in the `.sdash`, live UDS reply IDs, Read DTCs from the DTC list, hints) | Planned 2026-12-06 in `docs/dashboard-poller-plan.md`, after the Astra J test; its twelve questions answered the same day, all as recommended. 9a (the link, live UDS reply IDs, hints) built on `dashboard-poller-link` (2026-12-06, from `5ef4589`): `TestDashboard` 162 (with the clock fix merged in), `TestObd2Window` 30, `TestObd2Poller` 32 under ASan/UBSan (PR #46); 9b next |
 
 ---
 
@@ -1019,6 +1019,18 @@ In order:
 
 Follow-ups left out on purpose, each small enough for its own PR if wanted:
 
+- **A time scrubber** (asked for 2026-12-06): a slider or expandable strip along the bottom of the dashboard for
+  dragging through the log by time, with a **Live** lock that follows the newest frame.
+  - It builds on log review (phase 4).
+  - Capture and continuous logging aren't affected: scrubbing only reads the frame list.
+  - What has to change: today new frames end a review at once (`DashboardWindow::updatedFrames`). Scrubbing while
+    a capture runs needs review to hold until Live is pressed again.
+  - Each step rescans the frame list (`reviewFrames`), which is slow on a list of millions of frames, so it needs
+    a time index.
+  - It can only reach back as far as the frame list holds (Main/MaximumFrames, after which old frames roll off).
+  - It should use the steady clock of `dashboard-clock-fix`, so stray timestamps and clock jumps don't stretch
+    the slider.
+
 - A derived signal that uses another derived signal (needs an evaluation order and a loop check).
 - Clearing J1939 (DM3/DM11) and KWP2000 codes; choosing one UDS group in the clear dialog (5f).
 - A click on a dashboard graph moves the main frame list, but not graph or flow windows. Forwarding it would
@@ -1032,4 +1044,11 @@ Follow-ups left out on purpose, each small enough for its own PR if wanted:
 - Upstream: none of this has been offered to collin80/SavvyCAN yet (FORK-CHANGES.md).
 
 Found in passing, not part of the dashboard: `DBCSignalHandler::removeSignal` and `DBCMessageHandler::removeMessage`
-call `free()` on objects made with `new` (`dbc/dbchandler.cpp`). Worth its own fix.
+called `free()` on objects made with `new` (`dbc/dbchandler.cpp`). Fixed in `dbc-handler-delete-fix` (#42).
+
+Found in the first car test (2026-12-06), outside SavvyCAN's dashboard:
+- **The GVRET driver** stamps sent frames from the computer's clock against a time basis set on connecting
+  (`timeBasis` in `connections/gvretserial.cpp`). After the adapter's clock jumps, sent and received frames are
+  minutes apart. It could notice the jump and set the time basis again.
+- **The T-2CAN-FD firmware** (ESP32RET `t2canfd-board`) gives garbled frames with random IDs and timestamps on an
+  unwired bus, and its clock jumped 1,754 s ahead once.
