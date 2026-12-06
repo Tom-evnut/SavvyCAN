@@ -7029,7 +7029,7 @@ void TestDashboard::testKeepAliveCounter()
     //each frame one more, round to the lowest again after the highest
     QVERIFY(window.setControlsArmed(true));
     QVERIFY(keep->start());
-    QVERIFY2(window.signalHub()->controlEvents().last().text.contains("Gear = Park, Coolant = 20 degC"),
+    QVERIFY2(window.signalHub()->controlEvents().last().text.contains("Gear = 0, Coolant = 20 degC"),
              qPrintable(window.signalHub()->controlEvents().last().text));
     for (int i = 0; i < 6; i++) keep->tick();
     QCOMPARE(sent.size(), 7);
