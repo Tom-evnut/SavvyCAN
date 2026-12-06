@@ -38,6 +38,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Dashboard keep-alive rolling counter: a signal's value `counter` goes up one step with each frame sent | `keepalive-counter` | not offered yet |
 | Signal dashboard, phase 8: layouts written by AI: the `.sdash` format written down (spec, JSON Schema, examples), Copy Signal List for AI, and Paste Layout, a forgiving import that repairs and reports before applying | `dashboard-ai-layouts` | not offered yet |
 | Signal dashboard, phase 9a: the dashboard follows the OBD-II Poller: DTC lists read the UDS ECUs listed in the poller (on its bus, not saved, shown in DTC Settings) and say when their filter or DTC Settings hides what the poller reads | `dashboard-poller-link` | not offered yet |
+| Signal dashboard, phase 9b: Read DTCs from the dashboard: the DTC list's right-click menu and empty-list links have the OBD-II Poller read the codes now or every 5 s (finding the ECUs first); the poller sends | `dashboard-read-dtcs` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -175,6 +176,19 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-06: Read DTCs from the dashboard (`dashboard-read-dtcs`, dashboard phase 9b)
+
+- Found on the Astra J test: the dashboard's DTC list stayed empty until DTC reading was started by hand in the
+  OBD-II Poller. Now the list's right-click menu (on a code or on empty space) has **Read DTCs Now (OBD-II Poller)**
+  and **Read DTCs Every 5 s**, and an empty list that nothing has replied to shows both as links.
+- The poller does the asking with its usual read-only requests. With no ECU found and no UDS ECU listed it finds
+  them first (Mode 01 PID 00). Every 5 s starts the poll if it isn't running, for that dashboard, and opens the
+  poller window behind the dashboard; unticking it stops a poll left with no PIDs. The dashboard's status line shows
+  what the poller says for 10 seconds. Not offered while reviewing a log. The dashboard still sends nothing.
+- **Checked:** `TestDashboard` 159, `TestObd2Window` 32 and `TestObd2Poller` 32 tests under AddressSanitizer and
+  UBSan in the `savvycan-test:qt6.10` image; the app's changed files (MainWindow included) compile. Not yet tried on
+  a car.
 
 ### 2026-12-06: The dashboard follows the OBD-II Poller (`dashboard-poller-link`, dashboard phase 9a)
 

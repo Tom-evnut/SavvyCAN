@@ -152,6 +152,14 @@ public:
     //startedBy() names it until the user changes the poll or starts or stops it here.
     bool startPollingFor(const QString &dashboardPath);
     QString startedBy() const { return pollStartedBy; }
+    //For a dashboard's DTC list: reads the codes once, as Read DTCs Now does, finding the ECUs first when none have
+    //been found and no UDS ECU is listed. Returns what it's doing, in words; how it went follows in the DTC status
+    //(dtcStatusText(), linkState().dtcStatus). Only read-only requests: Mode 01 PID 00, then 03, 07, 0A and 19 02.
+    QString readDtcsForDashboard();
+    //For a dashboard's DTC list: "Read DTCs while polling" on (every seconds) or off. Turning it on starts the poll
+    //for that dashboard when it isn't running (after finding the ECUs when none have been found and no UDS ECU is
+    //listed); turning it off stops a poll left with no PIDs to ask. Returns what it did, in words.
+    QString setDtcPollingForDashboard(bool on, int seconds, const QString &dashboardPath);
 
 signals:
     void linkStateChanged();
@@ -220,6 +228,9 @@ private:
     bool askPollerToStart(); //startPolling without the bookkeeping; false when nothing is ticked
     void pollChanged();      //a change to the poll: no longer the dashboard's, and the dashboard is told
     void scheduleLinkUpdate();
+    void setDtcStatus(const QString &text); //the DTCs tab's status line, which the dashboard shows too
+    QString cantSendReason() const;         //no bus, or listen-only; empty when requests can go out
+    bool anyPidTicked() const;
     void setClearNote(const QString &text);
     //Runs f on the poller's thread: at once when that's this thread, else queued
     template <typename F> void call(F f) { QMetaObject::invokeMethod(poller, f, Qt::AutoConnection); }
@@ -234,6 +245,9 @@ private:
     std::function<bool()> clockCheck;
     bool updatingTable = false;
     QString pollStartedBy;
+    bool readAfterDiscovery = false;  //a dashboard asked for DTCs before any ECU was found
+    bool startAfterDiscovery = false; //...or for DTC polling
+    QString startAfterDiscoveryFor;
     bool linkUpdatePending = false;
 
     QComboBox *cbBus;

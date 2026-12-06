@@ -3003,6 +3003,13 @@ void MainWindow::showUDSScanWindow()
 
 void MainWindow::showObd2Window()
 {
+    obd2WindowCreate();
+    raiseChildWindow(obd2Window);
+    obd2Window->raise();
+}
+
+void MainWindow::obd2WindowCreate()
+{
     if (!obd2Window)
     {
         //The poller runs in a thread of its own and gets its answers straight from the connections' threads
@@ -3049,8 +3056,6 @@ void MainWindow::showObd2Window()
         connect(obd2Window, &Obd2Window::linkStateChanged, this, &MainWindow::obd2LinkChanged);
         obd2LinkChanged();
     }
-    raiseChildWindow(obd2Window);
-    obd2Window->raise();
 }
 
 //What the OBD-II Poller is doing, for the dashboard's DTC lists (docs/dashboard-poller-plan.md)
@@ -3290,6 +3295,28 @@ void MainWindow::showDashboard()
             }
             return startContinuousLogging(path);
         });
+        //a DTC list's Read DTCs: the OBD-II Poller asks (read-only), made if needed; the dashboard never sends
+        PollerLink link;
+        link.readDtcsNow = [this]() {
+            obd2WindowCreate();
+            return obd2Window->readDtcsForDashboard();
+        };
+        link.setDtcPolling = [this](bool on, int seconds, const QString &dashboardPath) {
+            obd2WindowCreate();
+            const QString text = obd2Window->setDtcPollingForDashboard(on, seconds, dashboardPath);
+            //a poll started from the dashboard: the poller window opens behind it, to be seen and stopped there
+            if (on && !obd2Window->isVisible())
+            {
+                obd2Window->show();
+                if (dashboardWindow)
+                {
+                    dashboardWindow->raise();
+                    dashboardWindow->activateWindow();
+                }
+            }
+            return text;
+        };
+        dashboardWindow->setPollerLink(link);
         obd2LinkChanged(); //a poller opened before the dashboard
     }
     raiseChildWindow(dashboardWindow);

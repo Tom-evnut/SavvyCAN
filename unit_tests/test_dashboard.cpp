@@ -1,4 +1,5 @@
 #include <QtTest/QtTest>
+#include <QMenu>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
@@ -211,6 +212,7 @@ private slots:
     void testDtcClearCodes();
     void testDtcPollerLink();
     void testDtcPollerHints();
+    void testDtcReadFromDashboard();
 
     //phase 7b: controls that send frames
     void testControlSettings();
@@ -5889,6 +5891,145 @@ void TestDashboard::testDtcPollerHints()
     QVERIFY(list->rows().isEmpty());
     QCOMPARE(list->pollerHints().size(), 1);
     QVERIFY(!list->grab().isNull());
+}
+
+static QAction *menuAction(QMenu &menu, const QString &startsWith)
+{
+    for (QAction *a : menu.actions())
+        if (a->text().startsWith(startsWith)) return a;
+    return nullptr;
+}
+
+void TestDashboard::testDtcReadFromDashboard()
+{
+    frames.clear();
+    frames << engine(40, 0, 10);
+    DashboardWindow window(&frames, dbc, 1);
+    window.resize(1000, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    int sends = 0; //the dashboard never sends for this
+    window.setSendCallback([&](const CommFrame &, QString *) { sends++; return true; });
+    auto *list = qobject_cast<DtcListWidget *>(window.addDtcList());
+    QVERIFY(list);
+
+    //no poller to ask: offered, but not available
+    QVERIFY(!window.hasPollerLink());
+    QVERIFY(!list->canAskPoller());
+    {
+        QMenu menu;
+        list->populateMenu(&menu, QPoint(5, list->height() - 5)); //empty space
+        QAction *read = menuAction(menu, "Read DTCs Now");
+        QVERIFY(read);
+        QVERIFY(!read->isEnabled());
+    }
+    QCOMPARE(window.readDtcsNow(), QString("There's no OBD-II Poller to ask."));
+
+    QStringList calls;
+    PollerLink link;
+    link.readDtcsNow = [&]() {
+        calls << "read";
+        return QString("Finding the ECUs on bus 0 first...");
+    };
+    link.setDtcPolling = [&](bool on, int seconds, const QString &path) {
+        calls << QString("poll %1 %2 %3").arg(on ? "on" : "off").arg(seconds).arg(path);
+        return on ? QString("Reading DTCs every %1 s.").arg(seconds) : QString("DTCs are no longer read while polling.");
+    };
+    window.setPollerLink(link);
+    QVERIFY(window.hasPollerLink());
+    QVERIFY(list->canAskPoller());
+
+    //the right-click menu on empty space: Read DTCs Now, and Every 5 s
+    {
+        QMenu menu;
+        list->populateMenu(&menu, QPoint(5, 5));
+        QAction *read = menuAction(menu, "Read DTCs Now");
+        QAction *every = menuAction(menu, "Read DTCs Every");
+        QVERIFY(read && every);
+        QVERIFY(read->isEnabled());
+        QCOMPARE(every->text(), QString("Read DTCs Every 5 s"));
+        QVERIFY(every->isCheckable());
+        QVERIFY(!every->isChecked());
+        read->trigger();
+        QCOMPARE(calls, QStringList{"read"});
+        QVERIFY(window.statusText().contains("OBD-II Poller: Finding the ECUs on bus 0 first..."));
+        every->trigger();
+        QCOMPARE(calls.last(), QString("poll on 5 (unsaved dashboard)"));
+    }
+
+    //how it went follows from the poller, while the note is up
+    PollerStatus status;
+    status.exists = true;
+    status.dtcStatus = "No ECU answered on bus 0.";
+    window.pollerChanged(status);
+    QVERIFY(window.statusText().contains("OBD-II Poller: No ECU answered on bus 0."));
+    QCOMPARE(window.pollerNote(), QString("No ECU answered on bus 0."));
+
+    //a saved dashboard names its file; the poller's own interval is used
+    QString error;
+    const QString path = dir.filePath("read.sdash");
+    QVERIFY(window.saveFile(path, &error));
+    status.running = true;
+    status.dtcIntervalMs = 10000;
+    window.pollerChanged(status);
+    {
+        QMenu menu;
+        list->populateMenu(&menu, QPoint(5, 5));
+        QAction *every = menuAction(menu, "Read DTCs Every");
+        QCOMPARE(every->text(), QString("Read DTCs Every 10 s"));
+        QVERIFY(every->isChecked());
+        every->trigger(); //unticks it
+        QCOMPARE(calls.last(), QString("poll off 10 %1").arg(path));
+    }
+
+    //the empty list's links
+    status.running = false;
+    status.dtcIntervalMs = 0;
+    window.pollerChanged(status);
+    list->resize(600, 300);
+    list->grab();
+    QVERIFY(!list->readNowLink().isEmpty());
+    QVERIFY(!list->everyLink().isEmpty());
+    calls.clear();
+    QTest::mouseClick(list, Qt::LeftButton, {}, list->readNowLink().center());
+    QTest::mouseClick(list, Qt::LeftButton, {}, list->everyLink().center());
+    QCOMPARE(calls, QStringList({"read", QString("poll on 5 %1").arg(path)}));
+    status.running = true; //already reading every few seconds: only Read DTCs now
+    status.dtcIntervalMs = 5000;
+    window.pollerChanged(status);
+    list->grab();
+    QVERIFY(!list->readNowLink().isEmpty());
+    QVERIFY(list->everyLink().isEmpty());
+    window.setEditMode(true); //editing: no links
+    list->grab();
+    QVERIFY(list->readNowLink().isEmpty());
+    window.setEditMode(false);
+
+    //log review: refused, and nothing offered
+    window.reviewAt(0.0);
+    QVERIFY(window.isReviewing());
+    QVERIFY(!list->canAskPoller());
+    calls.clear();
+    QCOMPARE(window.readDtcsNow(), QString("Read DTCs isn't available in log review: click Live first."));
+    QVERIFY(window.setDtcPolling(true).contains("log review"));
+    list->requestReadDtcs();
+    list->requestDtcPolling(true);
+    QVERIFY(calls.isEmpty());
+    {
+        QMenu menu;
+        list->populateMenu(&menu, QPoint(5, 5));
+        QVERIFY(!menuAction(menu, "Read DTCs Now")->isEnabled());
+        QVERIFY(!menuAction(menu, "Read DTCs Every")->isEnabled());
+    }
+    list->grab();
+    QVERIFY(list->readNowLink().isEmpty());
+    window.endReview();
+    QVERIFY(list->canAskPoller());
+
+    //a DTC list made after the link is set can ask too
+    auto *second = qobject_cast<DtcListWidget *>(window.addDtcList());
+    QVERIFY(second->canAskPoller());
+    QCOMPARE(sends, 0);
 }
 
 void TestDashboard::testDtcClearCodes()

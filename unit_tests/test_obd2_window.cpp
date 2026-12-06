@@ -46,6 +46,8 @@ private slots:
     void testUdsEcus();
     void testClearCodes();
     void testLinkState();
+    void testReadDtcsForDashboard();
+    void testDtcPollingForDashboard();
     void testScreenshot();
 
 signals:
@@ -828,6 +830,114 @@ void TestObd2Window::testLinkState()
     //why nothing can be sent
     window->setListenOnlyCheck([](int) { return true; });
     QVERIFY(window->linkState().problem.contains("listen-only"));
+}
+
+void TestObd2Window::testReadDtcsForDashboard()
+{
+    //nothing found and no UDS ECU: the ECUs are found first, and none answers
+    QString said = window->readDtcsForDashboard();
+    QCOMPARE(said, QString("Finding the ECUs on bus 0 first..."));
+    QCOMPARE(sentFrames.back().frameId(), 0x7DFu);
+    QCOMPARE(sentFrames.back().payload(), QByteArray::fromHex("020100AAAAAAAAAA"));
+    size_t sent = sentFrames.size();
+    advance(60);
+    QVERIFY(window->pollerState().ecus.isEmpty());
+    QCOMPARE(window->dtcStatusText(), QString("No ECU answered on bus 0."));
+    QCOMPARE(sentFrames.size(), sent); //no DTC request
+    QCoreApplication::processEvents();
+    QCOMPARE(window->linkState().dtcStatus, QString("No ECU answered on bus 0."));
+
+    //again, and the engine ECU answers: the codes are read once it's found
+    said = window->readDtcsForDashboard();
+    QVERIFY(said.startsWith("Finding the ECUs"));
+    receive(0x7E8, "06410080000000");
+    advance(50);
+    QCOMPARE(window->pollerState().ecus.size(), 1);
+    QCOMPARE(sentFrames.back().frameId(), 0x7E0u);
+    QCOMPARE(sentFrames.back().payload(), QByteArray::fromHex("0103AAAAAAAAAAAA"));
+    receive(0x7E8, "06430203010171");
+    QCOMPARE(window->dtcTable()->rowCount(), 2);
+
+    //ECUs found: read at once, as Read DTCs Now does
+    advance(50);
+    receive(0x7E8, "024700");
+    advance(50);
+    receive(0x7E8, "024A00");
+    advance(50);
+    sent = sentFrames.size();
+    said = window->readDtcsForDashboard();
+    QVERIFY(!said.isEmpty()); //"Reading DTCs...", or already the last read's summary
+    QCOMPARE(sentFrames.size(), sent + 1);
+    QCOMPARE(sentFrames.back().payload(), QByteArray::fromHex("0103AAAAAAAAAAAA"));
+
+    //a listen-only bus: nothing goes out, and the reason is given
+    advance(200);
+    window->setListenOnlyCheck([](int) { return true; });
+    sent = sentFrames.size();
+    said = window->readDtcsForDashboard();
+    QVERIFY(said.contains("listen-only"));
+    QCOMPARE(window->dtcStatusText(), said);
+    QCOMPARE(sentFrames.size(), sent);
+
+    //a UDS ECU listed and nothing found: read at once, without finding the OBD-II ECUs
+    window.reset();
+    isotp.reset();
+    sentFrames.clear();
+    window = makeWindow(isotp);
+    window->setUdsEcus({{0x7A0, 0x7A8, "Gateway"}});
+    said = window->readDtcsForDashboard();
+    QCOMPARE(said, QString("Reading DTCs..."));
+    QCOMPARE(sentFrames.back().frameId(), 0x7A0u);
+    QCOMPARE(sentFrames.back().payload(), QByteArray::fromHex("031902FFAAAAAAAA"));
+}
+
+void TestObd2Window::testDtcPollingForDashboard()
+{
+    //on, with nothing found: the ECUs are found, then the poll starts, the dashboard's
+    QString said = window->setDtcPollingForDashboard(true, 5, "/cars/astra.sdash");
+    QCOMPARE(said, QString("Finding the ECUs on bus 0 first..."));
+    QVERIFY(window->isDtcPolling());
+    QVERIFY(!window->obd2Poller()->isRunning());
+    receive(0x7E8, "06410080000000");
+    advance(50);
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->obd2Poller()->dtcInterval(), 5000);
+    QCOMPARE(window->startedBy(), QString("/cars/astra.sdash"));
+    QCOMPARE(window->dtcStatusText(), QString("Reading DTCs every 5 s."));
+
+    //off, with no PIDs ticked: nothing left to ask, so the poll stops
+    said = window->setDtcPollingForDashboard(false, 5, "/cars/astra.sdash");
+    QCOMPARE(said, QString("DTCs are no longer read while polling."));
+    QVERIFY(!window->isDtcPolling());
+    QVERIFY(!window->obd2Poller()->isRunning());
+    QVERIFY(window->startedBy().isEmpty());
+
+    //ECUs found and a PID ticked: starts at once; off keeps the PID polling
+    window->setPolled(0, 0x0C, true);
+    said = window->setDtcPollingForDashboard(true, 10, "/cars/astra.sdash");
+    QCOMPARE(said, QString("Reading DTCs every 10 s."));
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->obd2Poller()->dtcInterval(), 10000);
+    QCOMPARE(window->startedBy(), QString("/cars/astra.sdash"));
+    window->setDtcPollingForDashboard(false, 10, "/cars/astra.sdash");
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->obd2Poller()->dtcInterval(), 0);
+
+    //already running (the user's): turned on, and still running
+    window->startPolling();
+    QVERIFY(window->startedBy().isEmpty());
+    said = window->setDtcPollingForDashboard(true, 5, "/cars/astra.sdash");
+    QCOMPARE(said, QString("Reading DTCs every 5 s."));
+    QVERIFY(window->isDtcPolling());
+    window->stopPolling();
+
+    //a listen-only bus: refused, and the box isn't ticked
+    window->setDtcPolling(false);
+    window->setListenOnlyCheck([](int) { return true; });
+    said = window->setDtcPollingForDashboard(true, 5, "/cars/astra.sdash");
+    QVERIFY(said.contains("listen-only"));
+    QVERIFY(!window->isDtcPolling());
+    QVERIFY(!window->obd2Poller()->isRunning());
 }
 
 void TestObd2Window::testClearCodes()

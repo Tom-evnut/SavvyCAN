@@ -334,7 +334,18 @@ the poller's state only counts when running or the ECUs found change, not for st
 - Docs: `help/dashboard.md` (DTC Settings: IDs from the poller), `help/obd2.md` (the dashboard reads the UDS ECUs
   listed here), `FORK-CHANGES.md`, roadmap status row.
 
-### 9b: Read DTCs from the dashboard (`dashboard-read-dtcs`)
+### 9b: Read DTCs from the dashboard (`dashboard-read-dtcs`, built 2026-12-06)
+
+As built (stacked on 9a): `PollerLink` (`readDtcsNow`, `setDtcPolling`) in `dashboard/pollerlink.h` and
+`PollerStatus::dtcStatus`; `Obd2Window::readDtcsForDashboard()` and `setDtcPollingForDashboard()` (discovering
+first when nothing was found and no UDS ECU is listed; turning DTC polling off stops a poll with no PIDs ticked);
+`MainWindow::obd2WindowCreate()` (makes the poller window without raising it; a poll started from the dashboard
+shows it behind the dashboard); `DashboardWindow::setPollerLink()`, `readDtcsNow()`, `setDtcPolling()` and a status
+note for `PollerNoteMs` (10 s) that follows the poller's DTC status; `DtcListWidget` menu items (rows and empty
+space) and empty-state links, refused in log review. Loading the dashboard's own poll set first (question 7) waits
+for 9c. The allowlist was already pinned by `TestObd2Poller::testOnlyReadOnlyServices`, so no poller test was added.
+Tests: `TestObd2Window::testReadDtcsForDashboard`, `testDtcPollingForDashboard`, `TestDashboard::testDtcReadFromDashboard`
+(`TestDashboard` 159, `TestObd2Window` 32, `TestObd2Poller` 32, under ASan/UBSan).
 
 - The DTC list's menu on rows and empty space; empty-state links; `Obd2Window::readDtcsFromDashboard()` (discover,
   then read; load the dashboard's set when stopped, once 9c exists — until then the poller's current set); the status

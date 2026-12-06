@@ -31,8 +31,21 @@ public:
     QStringList pollerHints() const;
     static QStringList pollerHints(const QString &dtcSource, const PollerStatus &poller, const DtcSettings &settings);
 
+    //Reading DTCs through the OBD-II Poller (it sends; the dashboard doesn't), from the right-click menu and the
+    //empty list's links: offered when the window has a poller to ask, and not while reviewing a log
+    void setPollerActions(bool available);
+    bool canAskPoller() const;
+    void requestReadDtcs();
+    void requestDtcPolling(bool on);
+    static constexpr int DtcPollSeconds = 5; //"Read DTCs Every 5 s" when the poller has no interval of its own
+    void populateMenu(QMenu *menu, const QPoint &pos) { addMenuActions(menu, pos); } //what right-click adds
+    QRect readNowLink() const { return readNowRect; } //the empty list's links, as last painted (empty when not shown)
+    QRect everyLink() const { return everyRect; }
+
 signals:
     void clearRequested(int bus, quint32 ecu, bool uds);
+    void readDtcsRequested();
+    void dtcPollingRequested(bool on);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -42,6 +55,8 @@ protected:
     void addMenuActions(QMenu *menu, const QPoint &pos) override;
 
 private:
+    bool pollerActions = false;
+    QRect readNowRect, everyRect;
     int firstRowTop = 0; //as last painted
     int rowHeight = 1;
     int shown = 0;

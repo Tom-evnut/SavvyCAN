@@ -236,6 +236,12 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     connect(hub, &SignalHub::valuesChanged, this, &DashboardWindow::valuesChanged);
     connect(hub, &SignalHub::signalsResolved, this, [this]() { repaintWidgets(); updateStatus(); });
     connect(hub, &SignalHub::triggerFired, this, &DashboardWindow::triggerFired);
+    pollerNoteTimer.setSingleShot(true);
+    pollerNoteTimer.setInterval(PollerNoteMs);
+    connect(&pollerNoteTimer, &QTimer::timeout, this, [this]() {
+        pollerNoteText.clear();
+        updateStatus();
+    });
     connect(&refreshTimer, &QTimer::timeout, this, &DashboardWindow::refresh);
     refreshTimer.setInterval(RefreshMs);
     connect(&animationTimer, &QTimer::timeout, this, [this]() { stepAnimations(animationClock.restart()); });
@@ -420,9 +426,14 @@ DashWidget *DashboardWindow::createWidget(const DashWidgetConfig &config, Dashbo
     });
     if (auto *control = qobject_cast<ControlWidget *>(widget)) control->setSender(sender);
     if (auto *list = qobject_cast<DtcListWidget *>(widget))
+    {
         connect(list, &DtcListWidget::clearRequested, this, [this](int bus, quint32 ecu, bool uds) {
             if (clearCodesCallback) clearCodesCallback(bus, ecu, uds);
         });
+        connect(list, &DtcListWidget::readDtcsRequested, this, &DashboardWindow::readDtcsNow);
+        connect(list, &DtcListWidget::dtcPollingRequested, this, &DashboardWindow::setDtcPolling);
+        list->setPollerActions(pollerLink.isSet());
+    }
     return widget;
 }
 
@@ -698,6 +709,45 @@ void DashboardWindow::pollerChanged(const PollerStatus &status)
     hub->dtcTracker().setPoller(status);
     for (DashWidget *w : allWidgets())
         if (qobject_cast<DtcListWidget *>(w)) w->update();
+    //a request from here: how it went
+    if (pollerNoteTimer.isActive() && !status.dtcStatus.isEmpty() && status.dtcStatus != pollerNoteText)
+    {
+        pollerNoteText = status.dtcStatus;
+        updateStatus();
+    }
+}
+
+void DashboardWindow::setPollerLink(PollerLink link)
+{
+    pollerLink = std::move(link);
+    for (DashWidget *w : allWidgets())
+        if (auto *list = qobject_cast<DtcListWidget *>(w)) list->setPollerActions(pollerLink.isSet());
+}
+
+QString DashboardWindow::showPollerNote(const QString &text)
+{
+    pollerNoteText = text;
+    pollerNoteTimer.start();
+    updateStatus();
+    return text;
+}
+
+QString DashboardWindow::readDtcsNow()
+{
+    if (reviewing) return showPollerNote(tr("Read DTCs isn't available in log review: click Live first."));
+    if (!pollerLink.isSet()) return showPollerNote(tr("There's no OBD-II Poller to ask."));
+    return showPollerNote(pollerLink.readDtcsNow());
+}
+
+QString DashboardWindow::setDtcPolling(bool on)
+{
+    if (reviewing) return showPollerNote(tr("Reading DTCs isn't available in log review: click Live first."));
+    if (!pollerLink.isSet()) return showPollerNote(tr("There's no OBD-II Poller to ask."));
+    const PollerStatus &poller = hub->dtcTracker().poller();
+    const int seconds = poller.dtcIntervalMs > 0 ? poller.dtcIntervalMs / 1000 : DtcListWidget::DtcPollSeconds;
+    //the poll is this dashboard's until the user changes it in the poller window
+    const QString path = filePath.isEmpty() ? tr("(unsaved dashboard)") : filePath;
+    return showPollerNote(pollerLink.setDtcPolling(on, seconds, path));
 }
 
 void DashboardWindow::editDtcSettings()
@@ -1176,6 +1226,7 @@ QString DashboardWindow::statusText() const
     if (!armError.isEmpty()) parts << tr("Controls not armed: %1").arg(armError);
     if (!openError.isEmpty()) parts << openError;
     if (!dtcError.isEmpty()) parts << dtcError;
+    if (!pollerNoteText.isEmpty()) parts << tr("OBD-II Poller: %1").arg(pollerNoteText);
     for (int t = 0; t < layout.triggers.size(); t++)
     {
         const QString problem = hub->triggerProblem(t);

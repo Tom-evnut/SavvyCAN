@@ -81,7 +81,9 @@ that refuses 19 02 is named under the list and not asked again. Only normal addr
 an address byte before the data (extended addressing, as BMW uses) can't be read yet.
 
 The Dashboard's DTC List reads the UDS ECUs listed here too, on the poller's bus, without them being added to its
-DTC Settings. It only listens: the requests still come from this window.
+DTC Settings. It only listens: the requests still come from this window. Its right-click menu can ask this window to
+read the codes now, or while polling (finding the ECUs first when none have been found); this window does the
+sending, and opens behind the dashboard when a poll starts.
 
 Clearing Trouble Codes
 ----------------------

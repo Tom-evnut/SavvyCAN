@@ -3,6 +3,7 @@
 
 #include <QList>
 #include <QString>
+#include <functional>
 
 //What the OBD-II Poller is doing, as the dashboard sees it (docs/dashboard-poller-plan.md). Plain values, so the
 //dashboard needs nothing from re/ and the poller window nothing from the dashboard: Obd2Window::linkState() fills
@@ -41,6 +42,7 @@ struct PollerStatus
     quint8 udsStatusMask = 0xFF;
     QString startedBy;         //the .sdash that started the poll; empty when the user did
     QString problem;           //why nothing can be sent (no bus, listen-only); empty when it can
+    QString dtcStatus;         //the poller's DTC status line: what the last read found, or why it couldn't read
 
     //what it asks for codes, while polling or with Read DTCs Now
     bool readsObdDtcs() const { return exists && dtcIntervalMs > 0; }
@@ -50,9 +52,20 @@ struct PollerStatus
     {
         return exists == o.exists && running == o.running && bus == o.bus && addressing29 == o.addressing29
             && items == o.items && ecus == o.ecus && dtcIntervalMs == o.dtcIntervalMs && udsEcus == o.udsEcus
-            && udsStatusMask == o.udsStatusMask && startedBy == o.startedBy && problem == o.problem;
+            && udsStatusMask == o.udsStatusMask && startedBy == o.startedBy && problem == o.problem
+            && dtcStatus == o.dtcStatus;
     }
     bool operator!=(const PollerStatus &o) const { return !(*this == o); }
+};
+
+//What the dashboard may ask of the OBD-II Poller. MainWindow sets the functions; each opens the poller window if
+//needed and returns what the poller does, in words. The poller does any sending, with its own allowlist.
+struct PollerLink
+{
+    std::function<QString()> readDtcsNow;
+    //"Read DTCs while polling" on or off; on starts the poll (for that .sdash) if it isn't running
+    std::function<QString(bool on, int seconds, const QString &dashboardPath)> setDtcPolling;
+    bool isSet() const { return bool(readDtcsNow) && bool(setDtcPolling); }
 };
 
 #endif // POLLERLINK_H

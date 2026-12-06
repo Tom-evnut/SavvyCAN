@@ -193,6 +193,19 @@ workshop tester on the bus. It never asks the ECUs itself, and it never clears c
 code's right-click menu (OBD-II and UDS codes) opens the OBD-II Poller with that ECU chosen in its clear dialog,
 where you confirm.
 
+To have the codes asked for without setting up the poller first, right-click the list (on a code or on empty
+space):
+
+- **Read DTCs Now (OBD-II Poller)** has the poller ask every ECU once. When it hasn't found any ECU yet and lists no
+  UDS ECU, it finds them first (Mode 01 PID 00), then asks.
+- **Read DTCs Every 5 s** turns on the poller's "Read DTCs while polling" and starts polling if it isn't running
+  (finding the ECUs first if needed). The poller window opens behind the dashboard so you can see the poll and stop
+  it there. Untick it to stop reading codes; a poll left with no PIDs to ask stops.
+
+An empty list that nothing has replied to yet has the same two as links under its text. The status line shows
+what the poller says for a few seconds (for example "No ECU answered on bus 1"). The poller does the asking, with
+the same read-only requests as always; the dashboard sends nothing. Neither is offered while reviewing a log.
+
 It reads:
 
 - **OBD-II** replies to Mode 03 (stored codes), Mode 07 (pending) and Mode 0A (permanent), shown as `P0301`,

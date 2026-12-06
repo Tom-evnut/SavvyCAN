@@ -82,6 +82,14 @@ public:
     //what the OBD-II Poller is doing (MainWindow passes on Obd2Window::linkState()): the DTC lists read the UDS ECUs
     //listed there and say when they can't show what it reads. Not saved; the dashboard sends nothing.
     PollerStatus pollerStatus() const;
+    //what the DTC lists may ask of the poller (MainWindow sets it): Read DTCs Now, and reading them while polling.
+    //Each returns what the poller does, in words, which the status line shows for PollerNoteMs; refused in log review.
+    void setPollerLink(PollerLink link);
+    bool hasPollerLink() const { return pollerLink.isSet(); }
+    QString readDtcsNow();
+    QString setDtcPolling(bool on);
+    QString pollerNote() const { return pollerNoteText; }
+    static constexpr int PollerNoteMs = 10000;
     DashWidget *addEventLog();
     DashWidget *addWidgetOfType(const QString &type); //default size, first free space, no signal
 
@@ -230,6 +238,10 @@ private:
     std::function<void(qint64, const QString &)> markerCallback;
     std::function<bool(bool, const QString &)> loggingCallback;
     std::function<void(int, quint32, bool)> clearCodesCallback;
+    PollerLink pollerLink;
+    QString pollerNoteText; //what the poller said about the last request from here, while pollerNoteTimer runs
+    QTimer pollerNoteTimer;
+    QString showPollerNote(const QString &text);
 
     QSplitter *splitter;
     QWidget *signalPanel;
