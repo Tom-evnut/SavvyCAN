@@ -936,10 +936,7 @@ QJsonObject DashboardWindow::pollThemSet() const
     OBD2PollSet::PollSet pids = fromWidgets.set;
     pids.dtcIntervalMs = 0; //the file says how often codes are read
     if (OBD2PollSet::covers(own, pids)) return layout.obd2;
-    QJsonObject joined = layout.obd2; //keys this version doesn't know, and onOpen, stay
-    const QJsonObject written = OBD2PollSet::merged(own, pids).toJson();
-    for (auto it = written.constBegin(); it != written.constEnd(); ++it) joined[it.key()] = it.value();
-    return joined;
+    return DashPollSet::mergedInto(layout.obd2, own, pids); //keys this version doesn't know, and onOpen, stay
 }
 
 void DashboardWindow::updatePollHints()
@@ -1591,6 +1588,7 @@ void DashboardWindow::copySignalList()
 void DashboardWindow::pasteLayout()
 {
     PasteLayoutDialog dialog(dbcHandler, layout.derived, this);
+    dialog.setCurrentPollSet(layout.obd2);
     if (dialog.exec() != QDialog::Accepted || !dialog.canApply()) return;
     if (dialog.replaceChosen() && !maybeSave()) return;
     addImportedLayout(dialog.result(), dialog.replaceChosen());
@@ -1625,7 +1623,9 @@ void DashboardWindow::addImportedLayout(const DashLayout &imported, bool replace
         layout.dtc = imported.dtc;
         applyDtcSettings(DtcSettings::fromJson(layout.dtc));
     }
-    if (layout.obd2.isEmpty() && !imported.obd2.isEmpty()) layout.obd2 = imported.obd2; //stored, not started
+    //joined with the dashboard's when on its bus, else the dashboard's kept (the paste report says which); stored, not
+    //started
+    layout.obd2 = DashPollSet::joined(layout.obd2, imported.obd2);
 
     QStringList names;
     for (int i = 0; i < pageCount(); i++) names << canvasAt(i)->pageName;
@@ -1643,6 +1643,7 @@ void DashboardWindow::addImportedLayout(const DashLayout &imported, bool replace
     setDirty(true);
     reloadValues();
     updateStatus();
+    updatePollHints();
 }
 
 void DashboardWindow::editDerivedSignals()

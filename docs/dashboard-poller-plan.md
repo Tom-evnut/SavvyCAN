@@ -414,7 +414,16 @@ never auto-starts and never offers "always". `SignalHub::setNotPolled()` carries
   `PollerStatus`; no hints in log review; the derived offer never writes the file.
 - Docs: `help/dashboard.md`, `docs/sdash-format.md` (what Open does with PID signals), `FORK-CHANGES.md`.
 
-### 9e: AI-written poll sets (`dashboard-poll-ai`)
+### 9e: AI-written poll sets (`dashboard-poll-ai`, built 2026-12-06)
+
+As built (stacked on 9d): the signal list's OBD paragraph fills its example from the loaded OBD DBC (that file's
+bus, its first ECU and PID, the bitmap skipped). `DashLayoutImport::readPollSet` rewrites the shorthands into the
+stored keys (`pids` joins any `items`; `dtcSeconds` only when `dtcIntervalMs` is absent), lower-cases `onOpen`,
+and names keys outside `pollSetKeys()`. Joining is `DashPollSet::joined()` (merge on the same bus keeping the
+dashboard's keys, else the dashboard's kept; a dashboard set with nothing to poll takes the pasted one), used by
+`addImportedLayout` and, for the report, by `PasteLayoutDialog::setCurrentPollSet()`. `pollThemSet()` now uses the
+shared `DashPollSet::mergedInto()`. `TestDashboard` 175 under ASan/UBSan.
+
 
 - The Copy Signal List paragraph; `DashLayoutImport` for `obd2` (forgiving forms, shorthand, report, merge on Add,
   replace on Replace, never starts).

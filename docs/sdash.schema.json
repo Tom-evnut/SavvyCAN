@@ -1523,7 +1523,7 @@
     },
     "obd2": {
       "type": "object",
-      "description": "What the OBD-II Poller should poll for this dashboard: offered when the file opens, never started without asking.",
+      "description": "What the OBD-II Poller should poll for this dashboard: offered when the file opens, never started without asking. Paste Layout also reads \"pids\" (a list of PIDs, from all ECUs) for items and \"dtcSeconds\" for dtcIntervalMs, and saves them as those.",
       "additionalProperties": true,
       "properties": {
         "bus": {

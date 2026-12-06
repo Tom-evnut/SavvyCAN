@@ -103,6 +103,45 @@ bool isPolled(const Pid &pid, const PollerStatus &poller)
     return false;
 }
 
+QJsonObject mergedInto(const QJsonObject &own, const OBD2PollSet::PollSet &ownSet, const OBD2PollSet::PollSet &add)
+{
+    QJsonObject out = own;
+    const QJsonObject written = OBD2PollSet::merged(ownSet, add).toJson();
+    for (auto it = written.constBegin(); it != written.constEnd(); ++it) out[it.key()] = it.value();
+    return out;
+}
+
+QJsonObject joined(const QJsonObject &own, const QJsonObject &pasted, QString *note)
+{
+    if (note) note->clear();
+    OBD2PollSet::PollSet ownSet, pastedSet;
+    if (pasted.isEmpty() || !OBD2PollSet::PollSet::fromJson(pasted, &pastedSet) || pastedSet.isEmpty()) return own;
+    if (own.isEmpty()) return pasted;
+    if (!OBD2PollSet::PollSet::fromJson(own, &ownSet) || ownSet.isEmpty())
+    {
+        //nothing to poll in the dashboard's (perhaps only "onOpen"): the pasted one, with the dashboard's other keys
+        QJsonObject out = own;
+        for (auto it = pasted.constBegin(); it != pasted.constEnd(); ++it)
+            if (!out.contains(it.key()) || it.key() != "onOpen") out[it.key()] = it.value();
+        return out;
+    }
+    if (!OBD2PollSet::sameBus(ownSet, pastedSet))
+    {
+        if (note)
+            *note = tr("Add as pages: the dashboard's OBD-II poll set (%1) is kept, and the pasted one (%2) left out: "
+                       "one poller, one bus.").arg(ownSet.describe(), pastedSet.describe());
+        return own;
+    }
+    const OBD2PollSet::PollSet both = OBD2PollSet::merged(ownSet, pastedSet);
+    if (both == ownSet)
+    {
+        if (note) *note = tr("Add as pages: the dashboard's OBD-II poll set already has what the pasted one polls.");
+        return own;
+    }
+    if (note) *note = tr("Add as pages: the pasted OBD-II poll set joins the dashboard's: %1.").arg(both.describe());
+    return mergedInto(own, ownSet, pastedSet);
+}
+
 QString pidText(const Pid &pid)
 {
     return tr("PID %1 from %2").arg(QString::number(pid.pid, 16).toUpper().rightJustified(2, '0'),

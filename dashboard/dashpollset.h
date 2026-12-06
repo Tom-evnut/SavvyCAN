@@ -43,6 +43,14 @@ namespace DashPollSet
     bool isPolled(const Pid &pid, const PollerStatus &poller);
     QString pidText(const Pid &pid); //"PID 0C from 0x7E8"
 
+    //own (an "obd2" object, read as ownSet) with add merged in: keys toJson() doesn't write, such as onOpen and keys
+    //this version doesn't know, stay as own has them
+    QJsonObject mergedInto(const QJsonObject &own, const OBD2PollSet::PollSet &ownSet, const OBD2PollSet::PollSet &add);
+    //Paste Layout, Add as pages: the dashboard's poll set with the pasted one joined. Merged when both are on the
+    //same bus and addressing, else the dashboard's is kept and the pasted one left out. note: what happened, for the
+    //paste report (empty when there's nothing to say). Never starts anything.
+    QJsonObject joined(const QJsonObject &own, const QJsonObject &pasted, QString *note = nullptr);
+
     static constexpr int DtcIntervalMs = 5000;
 }
 

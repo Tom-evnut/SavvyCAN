@@ -680,11 +680,19 @@ code block around it, and checks it as you type. **What will happen** lists ever
   files (with the closest name, such as "Pack_Volts: no such signal; closest: Pack_V"), a setting the widget type
   doesn't have;
 - every control (button, toggle, slider, number box, keep-alive): the signal it sends and the bus. Controls are
-  never armed by pasting; pasting disarms them if they were armed.
+  never armed by pasting; pasting disarms them if they were armed;
+- an OBD-II poll set (`obd2`), and what it polls. Pasting never starts polling: the poll set is offered when the
+  saved file opens, or from Options > OBD-II Polling....
 
 Then choose **Add as new pages** (the dashboard's own pages, derived signals and triggers stay; a pasted derived
 signal with a name already taken is left out) or **Replace the whole dashboard** (it asks to save changes first),
-and click **Apply**. Fix anything left over in each widget's Properties, and save.
+and click **Apply**. Adding pages with a poll set joins it to the dashboard's when both poll the same bus and
+addressing; otherwise the dashboard's stays and the report says the pasted one is left out. Replace takes the
+pasted one.
+
+With an OBD DBC loaded (from the OBD-II Poller's Make DBC), the signal list also tells the AI how to add a poll set
+for the PIDs it puts on the dashboard, with an example from that DBC. It may leave it out: the dashboard then works
+the poll set out from the PID signals when it opens (see OBD-II Polling). Fix anything left over in each widget's Properties, and save.
 
 The file format, with every widget type and its settings, is described in `docs/sdash-format.md` in the SavvyCAN
 source, with a JSON Schema (`docs/sdash.schema.json`) and example dashboards (`docs/sdash-examples/`). An AI that

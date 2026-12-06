@@ -42,6 +42,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9b: Read DTCs from the dashboard: the DTC list's right-click menu and empty-list links have the OBD-II Poller read the codes now or every 5 s (finding the ECUs first); the poller sends | `dashboard-read-dtcs` | not offered yet |
 | Signal dashboard, phase 9c: the poll set in the `.sdash` (`obd2` key): offered in a bar when the file opens (Start Polling, Load Only, Add to Current Poll / Replace), an opt-in "always start" kept on this computer only, a polling line with Stop, a poll the dashboard started stops when it closes; Options > OBD-II Polling... | `dashboard-poll-set` | not offered yet |
 | Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` | not offered yet |
+| Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -179,6 +180,23 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-06: Poll sets written by an AI (`dashboard-poll-ai`, dashboard phase 9e)
+
+- **Copy Signal List for AI**, with an OBD DBC loaded (`OBD2_ECU_*` messages from Make DBC), adds a paragraph after
+  the preamble: how to add a top-level `obd2` poll set, with an example from that DBC (its bus, its first ECU and
+  PID), that SavvyCAN asks before it polls, and that leaving it out is fine (the dashboard works it out from the
+  `PID_xx_` signals).
+- **Paste Layout** reads an `obd2` poll set more forgivingly: `"pids": ["0C", 13]` (items from all ECUs, added to
+  any `items`), `"dtcSeconds"` (when there's no `dtcIntervalMs`), `onOpen` in any case. An `onOpen` other than ask
+  or off is left out and reported as a problem; keys it doesn't use are kept and named.
+  `DashLayoutImport::pollSetKeys()` lists the keys, and the schema test checks `$defs/obd2` against it.
+- Add as pages joins a pasted poll set to the dashboard's when both are on the same bus and addressing (the
+  dashboard's `onOpen` and other keys stay), else keeps the dashboard's; the paste report says which before Apply.
+  Replace takes the pasted one. Nothing starts polling.
+- Tests: `TestDashboard` 175 (`testAiPollSetSignalList`, `testAiPollSetImport`, `testAiPollSetJoin`, and the
+  schema test) under ASan/UBSan. Docs: `docs/sdash-format.md` (Paste, Asking an AI), `docs/sdash.schema.json`,
+  `help/dashboard.md`.
 
 ### 2026-12-06: The dashboard says when its OBD-II PIDs aren't polled (`dashboard-poll-hints`, dashboard phase 9d)
 

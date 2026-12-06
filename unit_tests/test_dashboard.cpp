@@ -259,6 +259,10 @@ private slots:
     void testSdashExamples();
     void testSdashSchema();
     void testSignalListText();
+    //phase 9e: poll sets written by an AI
+    void testAiPollSetSignalList();
+    void testAiPollSetImport();
+    void testAiPollSetJoin();
     void testImportShapes();
     void testImportSignals();
     void testImportRepairs();
@@ -8423,6 +8427,9 @@ void TestDashboard::testSdashSchema()
     writtenKeys << "maxRequestRate" << "udsEcus" << "onOpen";
     writtenKeys.sort();
     QCOMPARE(pollKeys, writtenKeys);
+    QStringList importKeys = DashLayoutImport::pollSetKeys(); //what the paste import knows
+    importKeys.sort();
+    QCOMPARE(pollKeys, importKeys);
 
     //and the spec has a section for each type
     QFile spec(QFINDTESTDATA("../docs/sdash-format.md"));
@@ -8431,6 +8438,164 @@ void TestDashboard::testSdashSchema()
     for (const QString &type : DashWidget::types())
         QVERIFY2(text.contains("### `" + type + "`"), qPrintable("docs/sdash-format.md has no section for " + type));
     QVERIFY(text.contains("## OBD-II polling"));
+    QVERIFY(text.contains("\"pids\"")); //the paste shorthands are described
+    QVERIFY(text.contains("\"dtcSeconds\""));
+}
+
+// ---------- phase 9e: poll sets written by an AI ----------
+
+static const char *obdDbc = R"(VERSION ""
+
+BU_: ECU
+
+BO_ 2024 OBD2_ECU_7E8: 8 ECU
+ SG_ PID_00_SupportedPids : 24|32@1+ (1,0) [0|4294967295] "" Vector__XXX
+ SG_ PID_0C_EngineSpeed : 8|16@1+ (0.25,0) [0|16383.75] "rpm" Vector__XXX
+)";
+
+void TestDashboard::testAiPollSetSignalList()
+{
+    //no OBD DBC: nothing said about polling
+    QVERIFY(!DashAi::signalListText(dbc).contains("\"obd2\""));
+
+    const QString path = dir.filePath("OBD2_bus1.dbc");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(obdDbc);
+    file.close();
+    DBCFile *loaded = dbc->loadDBCFile(path);
+    QVERIFY(loaded);
+    loaded->setAssocBus(1);
+    const QString text = DashAi::signalListText(dbc);
+    //a real example: that file's bus, its first PID (not the supported-PIDs bitmap)
+    QVERIFY2(text.contains("\"obd2\": {\"bus\": 1, \"items\": [{\"ecu\": \"0x7E8\", \"pid\": \"0x0C\"}], \"dtcIntervalMs\": 5000}"),
+             qPrintable(text));
+    QCOMPARE(text.count("\"obd2\""), 1);
+    QVERIFY(text.indexOf("OBD-II: messages named") < text.indexOf("\nFILE "));
+    QVERIFY(text.contains("SavvyCAN asks the user before it polls"));
+}
+
+void TestDashboard::testAiPollSetImport()
+{
+    auto importObd2 = [this](const QString &obd2, DashLayoutImport &import) {
+        return import.read(QString(R"({"pages": [{"name": "OBD", "widgets": []}], "obd2": %1})").arg(obd2).toUtf8());
+    };
+
+    //the shorthands: "pids" for items from all ECUs, "dtcSeconds"; onOpen's case; unknown keys kept and named
+    {
+        DashLayoutImport import(dbc);
+        QVERIFY(importObd2(R"({"bus": 1, "pids": ["0C", 13, {"ecu": "7E9", "pid": "05"}], "dtcSeconds": 5,
+                               "onOpen": "Off", "note": "from the chat"})", import));
+        const QJsonObject obd2 = import.layout().obd2;
+        QVERIFY(!obd2.contains("pids"));
+        QVERIFY(!obd2.contains("dtcSeconds"));
+        QCOMPARE(obd2["onOpen"].toString(), QString("off"));
+        QCOMPARE(obd2["note"].toString(), QString("from the chat"));
+        OBD2PollSet::PollSet set;
+        QVERIFY(OBD2PollSet::PollSet::fromJson(obd2, &set));
+        QCOMPARE(set.bus, 1);
+        QCOMPARE(set.items, (QList<OBD2PollSet::Item>{{0, 0x0C, 0}, {0, 0x0D, 0}, {0x7E9, 0x05, 0}}));
+        QCOMPARE(set.dtcIntervalMs, 5000);
+        const QString notes = notesText(import);
+        QVERIFY2(notes.contains("OBD-II poll set: read \"pids\" as 3 PIDs from all ECUs, \"dtcSeconds\" as dtcIntervalMs 5000."),
+                 qPrintable(notes));
+        QVERIFY(notes.contains("The OBD-II poll set's note isn't used by this version; kept."));
+        QVERIFY(notes.contains("you'll be asked before it starts"));
+    }
+    //"pids" next to items: both kept; dtcIntervalMs wins over dtcSeconds
+    {
+        DashLayoutImport import(dbc);
+        QVERIFY(importObd2(R"({"items": [{"ecu": "0x7E8", "pid": "0x05"}], "pids": "0C", "dtcIntervalMs": 2000,
+                               "dtcSeconds": 9})", import));
+        OBD2PollSet::PollSet set;
+        QVERIFY(OBD2PollSet::PollSet::fromJson(import.layout().obd2, &set));
+        QCOMPARE(set.items, (QList<OBD2PollSet::Item>{{0x7E8, 0x05, 0}, {0, 0x0C, 0}}));
+        QCOMPARE(set.dtcIntervalMs, 2000);
+        QVERIFY(notesText(import).contains("read \"pids\" as 1 PID from all ECUs."));
+    }
+    //onOpen can't start polling: anything but ask or off is dropped, and said
+    for (const QString &onOpen : {QString("\"start\""), QString("\"always\""), QString("true")})
+    {
+        DashLayoutImport import(dbc);
+        QVERIFY(importObd2(QString(R"({"pids": ["0C"], "onOpen": %1})").arg(onOpen), import));
+        QVERIFY(!import.layout().obd2.contains("onOpen"));
+        QVERIFY2(notesText(import).contains(QString("The OBD-II poll set's \"onOpen\": %1 left out: only \"ask\" and "
+                                                    "\"off\" are allowed").arg(onOpen)),
+                 qPrintable(notesText(import)));
+        bool problem = false;
+        for (const DashImportNote &n : import.notes()) problem = problem || (n.kind == DashImportNote::Problem && n.text.contains("onOpen"));
+        QVERIFY(problem);
+    }
+    //a PID that can't be read leaves the whole set out
+    {
+        DashLayoutImport import(dbc);
+        importObd2(R"({"pids": ["engine speed"]})", import);
+        QVERIFY(import.layout().obd2.isEmpty());
+        QVERIFY(notesText(import).contains("OBD-II poll set left out"));
+    }
+}
+
+void TestDashboard::testAiPollSetJoin()
+{
+    const QJsonObject own = QJsonDocument::fromJson(
+        R"({"bus": 0, "items": [{"ecu": "0x7E8", "pid": "0x0C", "intervalMs": 0}], "onOpen": "off", "x": 1})").object();
+    const QJsonObject more = QJsonDocument::fromJson(R"({"bus": 0, "items": [{"pid": "0x0D"}],
+                                                        "dtcIntervalMs": 5000, "onOpen": "ask"})").object();
+    QString note;
+    QJsonObject out = DashPollSet::joined(own, more, &note);
+    OBD2PollSet::PollSet set;
+    QVERIFY(OBD2PollSet::PollSet::fromJson(out, &set));
+    QCOMPARE(set.items, (QList<OBD2PollSet::Item>{{0x7E8, 0x0C, 0}, {0, 0x0D, 0}}));
+    QCOMPARE(set.dtcIntervalMs, 5000);
+    QCOMPARE(out["onOpen"].toString(), QString("off")); //the dashboard's
+    QCOMPARE(out["x"].toInt(), 1);
+    QCOMPARE(note, QString("Add as pages: the pasted OBD-II poll set joins the dashboard's: 2 PIDs from 2 ECUs and DTCs "
+                           "every 5 s on bus 0."));
+    //already there
+    QCOMPARE(DashPollSet::joined(out, more, &note), out);
+    QCOMPARE(note, QString("Add as pages: the dashboard's OBD-II poll set already has what the pasted one polls."));
+    //another bus: the dashboard's kept
+    const QJsonObject bus1 = QJsonDocument::fromJson(R"({"bus": 1, "items": [{"pid": "0x0D"}]})").object();
+    QCOMPARE(DashPollSet::joined(own, bus1, &note), own);
+    QCOMPARE(note, QString("Add as pages: the dashboard's OBD-II poll set (1 PID from 0x7E8 on bus 0) is kept, and the "
+                           "pasted one (1 PID from all ECUs on bus 1) left out: one poller, one bus."));
+    //one of them empty
+    QCOMPARE(DashPollSet::joined(QJsonObject(), bus1, &note), bus1);
+    QVERIFY(note.isEmpty());
+    QCOMPARE(DashPollSet::joined(own, QJsonObject(), &note), own);
+    QVERIFY(note.isEmpty());
+    out = DashPollSet::joined(QJsonObject{{"onOpen", "off"}}, bus1, &note);
+    QCOMPARE(out["bus"].toInt(), 1);
+    QCOMPARE(out["onOpen"].toString(), QString("off"));
+
+    //the window: Add joins, Replace takes the pasted one, nothing starts; the paste report says what Add does
+    FakePoller poller;
+    DashboardWindow window(&frames, dbc, 1);
+    poller.window = &window;
+    window.setPollerLink(poller.link());
+    window.setPollSet(own);
+    DashLayoutImport import(dbc);
+    QVERIFY(import.read(R"({"pages": [{"name": "OBD", "widgets": [{"type": "value", "signals": [{"file": "x.dbc",
+        "message": "OBD2_ECU_7E8", "signal": "PID_0D_VehicleSpeed"}]}]}], "obd2": {"pids": ["0D"], "dtcSeconds": 5}})"));
+    window.addImportedLayout(import.layout(), false);
+    QVERIFY(OBD2PollSet::PollSet::fromJson(window.pollSet(), &set));
+    QCOMPARE(set.items.size(), 2);
+    QCOMPARE(window.pollSet()["onOpen"].toString(), QString("off"));
+    window.addImportedLayout(import.layout(), true);
+    QCOMPARE(window.pollSet(), import.layout().obd2);
+    QVERIFY(!poller.calls.join(" ").contains("Start"));
+
+    window.setPollSet(own);
+    PasteLayoutDialog dialog(dbc, {}, &window);
+    dialog.setCurrentPollSet(own);
+    dialog.setText(R"({"pages": [{"name": "OBD", "widgets": []}], "obd2": {"bus": 1, "pids": ["0D"]}})");
+    dialog.setReplace(false);
+    dialog.check();
+    QVERIFY2(dialog.reportText().contains("the pasted one (1 PID from all ECUs on bus 1) left out"), qPrintable(dialog.reportText()));
+    dialog.setReplace(true);
+    dialog.check();
+    QVERIFY(!dialog.reportText().contains("Add as pages"));
+    poller.window = nullptr;
 }
 
 void TestDashboard::testSignalListText()

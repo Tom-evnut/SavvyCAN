@@ -543,8 +543,12 @@ text around it, and with commas before a closing bracket. It then:
 - keeps keys it doesn't know in the widget, and names them;
 - ties derived signals' and triggers' formulas to signals;
 - lists every control, the signal it sends and its bus, and arms nothing;
-- reads an `obd2` poll set forgivingly and stores it; pasting never starts polling (Options > OBD-II Polling... offers
-  it).
+- reads an `obd2` poll set forgivingly and stores it: besides the forms Open accepts, `"pids": ["0C", "0D"]` is read
+  as items for those PIDs from all ECUs and `"dtcSeconds": 5` as `"dtcIntervalMs": 5000`; an `onOpen` other than
+  `"ask"` or `"off"` is left out (so the poll set is offered) and reported; other keys are kept and named. Added as
+  pages, the pasted poll set joins the dashboard's when both are on the same bus and addressing, else the dashboard's
+  is kept and the report says so; Replace takes the pasted one. Pasting never starts polling (the saved file's offer,
+  or Options > OBD-II Polling..., does).
 
 It shows all of this before anything changes, then adds the result as new pages or replaces the dashboard.
 
@@ -558,3 +562,9 @@ It shows all of this before anything changes, then adds the result as new pages 
    and click Apply.
 
 An AI that can read web pages can be given this document's address too; the signal list already points to it.
+
+For a dashboard of OBD-II PIDs, load the DBC made by the OBD-II Poller's **Make DBC** first. The signal list then
+tells the AI to add an `obd2` poll set (see [OBD-II polling](#obd-ii-polling)) with an example taken from that DBC,
+for instance `"obd2": {"bus": 0, "items": [{"ecu": "0x7E8", "pid": "0x0C"}], "dtcIntervalMs": 5000}`. Paste Layout
+also reads the shorter `"pids": ["0C", "0D"]` and `"dtcSeconds": 5`. Without an `obd2` key SavvyCAN works the poll
+set out from the `PID_xx_` signals. Either way SavvyCAN asks before it polls.
