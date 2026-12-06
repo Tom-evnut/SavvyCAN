@@ -35,6 +35,7 @@ public:
     //empty list's links: offered when the window has a poller to ask, and not while reviewing a log
     void setPollerActions(bool available);
     bool canAskPoller() const;
+    QString emptyText() const; //shown while the list is empty
     void requestReadDtcs();
     void requestDtcPolling(bool on);
     static constexpr int DtcPollSeconds = 5; //"Read DTCs Every 5 s" when the poller has no interval of its own

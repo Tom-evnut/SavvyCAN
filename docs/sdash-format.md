@@ -514,11 +514,19 @@ how often to read codes and UDS ECUs: it can't clear codes or ask anything else.
 with the poller's **Make DBC** (messages `OBD2_ECU_7E8`, signals `PID_0C_EngineSpeed`); see
 [`sdash-examples/obd2-poll.sdash`](sdash-examples/obd2-poll.sdash).
 
+A file without an `obd2` key whose signals are such PIDs (on widgets, derived signals' inputs or triggers' inputs) is
+offered a poll set worked out from those names when it opens: one item per ECU and PID with `intervalMs` 0, on the
+bus with the most of them, and `dtcIntervalMs` 5000 when the file has a DTC list, an event log with DTC events or a
+DTC trigger. That poll set isn't written into the file unless it is saved from Options > OBD-II Polling.... With
+`"onOpen": "off"` nothing is offered.
+
 ## What SavvyCAN does with a file
 
 **Open** reads the file as written. It keeps widgets inside the page's columns (a widget too wide is narrowed, one
 past the right edge is moved left), drops signal references missing a file, message or signal name, and keeps every
-key it doesn't know so that saving writes it back. A signal that isn't in a loaded DBC file shows "not found".
+key it doesn't know so that saving writes it back. A signal that isn't in a loaded DBC file shows "not found". An
+OBD-II PID signal (see [OBD-II polling](#obd-ii-polling)) that the OBD-II Poller isn't polling shows "not polled",
+and a file with such signals and no `obd2` key is offered a poll set worked out from them; the file isn't changed.
 
 **Paste Layout...** is forgiving, for layouts written by an AI or by hand. It accepts a whole file, a single page
 (`{"name", "columns", "widgets"}`), a list of pages or a bare list of widgets, also inside a Markdown code block with

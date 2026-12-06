@@ -156,6 +156,12 @@ PollSetDialog::PollSetDialog(const QJsonObject &obd2, QWidget *parent) : QDialog
         OBD2PollSet::PollSet set;
         if (fromPoller && OBD2PollSet::PollSet::fromJson(fromPoller(), &set)) showPollSet(set);
     });
+    fromLayoutButton = new QPushButton(tr("From Layout"), this);
+    fromLayoutButton->setObjectName("fromLayoutButton");
+    fromLayoutButton->setToolTip(tr("The PIDs this dashboard's OBD-II signals show (from a DBC made by the poller's "
+                                    "Make DBC), and DTC reading when it shows codes; the UDS ECUs stay"));
+    fromLayoutButton->setEnabled(false);
+    connect(fromLayoutButton, &QPushButton::clicked, this, &PollSetDialog::useLayout);
     auto *importButton = new QPushButton(tr("Import .obd..."), this);
     importButton->setToolTip(tr("Read a poll set saved from the OBD-II Poller"));
     connect(importButton, &QPushButton::clicked, this, &PollSetDialog::importFile);
@@ -163,10 +169,16 @@ PollSetDialog::PollSetDialog(const QJsonObject &obd2, QWidget *parent) : QDialog
     clearButton->setToolTip(tr("Poll nothing: the poll set leaves the file"));
     connect(clearButton, &QPushButton::clicked, this, [this]() { showPollSet(OBD2PollSet::PollSet()); });
     sourceRow->addWidget(fromPollerButton);
+    sourceRow->addWidget(fromLayoutButton);
     sourceRow->addWidget(importButton);
     sourceRow->addWidget(clearButton);
     sourceRow->addStretch(1);
     vbox->addLayout(sourceRow);
+    layoutNote = new QLabel(this);
+    layoutNote->setObjectName("layoutNote");
+    layoutNote->setWordWrap(true);
+    layoutNote->hide();
+    vbox->addWidget(layoutNote);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     QPushButton *start = buttons->addButton(tr("Start Polling"), QDialogButtonBox::ActionRole);
@@ -196,6 +208,38 @@ void PollSetDialog::setFromPoller(std::function<QJsonObject()> current)
 {
     fromPoller = std::move(current);
     fromPollerButton->setEnabled(bool(fromPoller));
+}
+
+void PollSetDialog::setFromLayout(std::function<OBD2PollSet::PollSet(QStringList *)> derive)
+{
+    fromLayout = std::move(derive);
+    fromLayoutButton->setEnabled(bool(fromLayout));
+}
+
+void PollSetDialog::useLayout()
+{
+    if (!fromLayout) return;
+    QStringList leftOut;
+    OBD2PollSet::PollSet set = fromLayout(&leftOut);
+    if (set.items.isEmpty())
+    {
+        layoutNote->setText(tr("This dashboard shows no OBD-II PIDs (signals PID_xx_... of OBD2_ECU_... messages, from "
+                               "a DBC made by the poller's Make DBC)."));
+        layoutNote->show();
+        return;
+    }
+    //the UDS ECUs and mask can't come from signals: the form's stay
+    QJsonObject form;
+    OBD2PollSet::PollSet now;
+    if (readForm(&form) && OBD2PollSet::PollSet::fromJson(form, &now))
+    {
+        set.udsEcus = now.udsEcus;
+        set.udsStatusMask = now.udsStatusMask;
+        if (set.maxRequestRate <= 0) set.maxRequestRate = now.maxRequestRate;
+    }
+    showPollSet(set);
+    layoutNote->setText(leftOut.join(" "));
+    layoutNote->setVisible(!leftOut.isEmpty());
 }
 
 void PollSetDialog::setAlwaysStart(bool remembered, bool hasFile)

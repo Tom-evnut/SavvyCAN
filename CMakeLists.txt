@@ -186,6 +186,7 @@ qt_add_executable(SavvyCAN WIN32 MACOSX_BUNDLE
     dashboard/dashimport.cpp dashboard/dashimport.h
     dashboard/pastelayoutdialog.cpp dashboard/pastelayoutdialog.h
     dashboard/pollsetdialog.cpp dashboard/pollsetdialog.h
+    dashboard/dashpollset.cpp dashboard/dashpollset.h
     dashboard/signalhub.cpp dashboard/signalhub.h
     dashboard/signalpickerdialog.cpp dashboard/signalpickerdialog.h
     dashboard/signalref.cpp dashboard/signalref.h

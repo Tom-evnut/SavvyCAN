@@ -15,6 +15,7 @@
 #include "signalpickerdialog.h"
 #include "dbc/dbchandler.h"
 #include "pollsetdialog.h"
+#include "dashpollset.h"
 #include <QCheckBox>
 #include <QCryptographicHash>
 #include <QFileDialog>
@@ -212,6 +213,12 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     pollStopButton = pollButton("pollStop", tr("Stop"), tr("Stop the OBD-II Poller"));
     pollForgetButton = pollButton("pollForget", tr("Don't Start It Again"), tr("Ask again next time this file opens"));
     pollShowButton = pollButton("pollShow", tr("Show Poller"), tr("Show the OBD-II Poller window"));
+    pollThemButton = pollButton("pollThem", tr("Poll Them"), tr("Offer the PIDs this dashboard shows to the OBD-II "
+                                                                "Poller"));
+    connect(pollThemButton, &QPushButton::clicked, this, [this]() {
+        hintDismissed = false;
+        offerPollSet();
+    });
     connect(pollStartButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Start); });
     connect(pollAddButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Add); });
     connect(pollReplaceButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Replace); });
@@ -539,6 +546,8 @@ void DashboardWindow::setDashLayout(const DashLayout &newLayout)
     tabs->setCurrentIndex(0);
     offerPending = false; //openFile() offers the new file's poll set
     autoStartedPoll = false;
+    offeredSet = QJsonObject();
+    updatePollHints();
     updatePollBar();
     reloadValues();
     updateStatus();
@@ -772,6 +781,7 @@ void DashboardWindow::pollerChanged(const PollerStatus &status)
     hub->dtcTracker().setPoller(status);
     for (DashWidget *w : allWidgets())
         if (qobject_cast<DtcListWidget *>(w)) w->update();
+    updatePollHints();
     updatePollBar();
     //a request from here: how it went
     if (pollerNoteTimer.isActive() && !status.dtcStatus.isEmpty() && status.dtcStatus != pollerNoteText)
@@ -786,6 +796,7 @@ void DashboardWindow::setPollerLink(PollerLink link)
     pollerLink = std::move(link);
     for (DashWidget *w : allWidgets())
         if (auto *list = qobject_cast<DtcListWidget *>(w)) list->setPollerActions(pollerLink.isSet());
+    updatePollHints();
     updatePollBar(); //a file opened before the link was there
 }
 
@@ -802,8 +813,9 @@ QString DashboardWindow::readDtcsNow()
     if (reviewing) return showPollerNote(tr("Read DTCs isn't available in log review: click Live first."));
     if (!pollerLink.isSet()) return showPollerNote(tr("There's no OBD-II Poller to ask."));
     //the poller stopped: the dashboard's poll set says which bus, addressing and UDS ECUs to read
-    if (!pollerStatus().running && !layout.obd2.isEmpty() && pollerLink.usePollSet)
-        pollerLink.usePollSet(layout.obd2, PollerLink::Use::Load, pollOwnerPath());
+    const QJsonObject own = pollThemSet();
+    if (!pollerStatus().running && !own.isEmpty() && pollerLink.usePollSet)
+        pollerLink.usePollSet(own, PollerLink::Use::Load, pollOwnerPath());
     return showPollerNote(pollerLink.readDtcsNow());
 }
 
@@ -818,6 +830,14 @@ QString DashboardWindow::setDtcPolling(bool on)
 }
 
 // ---------- the dashboard's own poll set ----------
+
+QString DashboardWindow::dtcTriggerNote() const
+{
+    const PollerStatus poller = pollerStatus();
+    if (!pollerLink.isSet() || (poller.running && poller.dtcIntervalMs > 0)) return QString();
+    return tr("Nothing is asking for trouble codes: the OBD-II Poller isn't reading DTCs. A DTC list's right-click "
+              "menu can have it read them every %1 s.").arg(DtcListWidget::DtcPollSeconds);
+}
 
 QString DashboardWindow::pollOwnerPath() const
 {
@@ -866,7 +886,7 @@ void DashboardWindow::setPollSet(const QJsonObject &obd2)
 
 DashboardWindow::PollOffer DashboardWindow::pollOffer(OBD2PollSet::PollSet *set) const
 {
-    if (layout.obd2.isEmpty() || !OBD2PollSet::PollSet::fromJson(layout.obd2, set) || set->isEmpty())
+    if (offeredSet.isEmpty() || !OBD2PollSet::PollSet::fromJson(offeredSet, set) || set->isEmpty())
         return PollOffer::None;
     const PollerStatus &poller = pollerStatus();
     if (!poller.exists || !poller.running) return PollOffer::Start;
@@ -881,17 +901,74 @@ void DashboardWindow::offerPollSetOnOpen(const QString &previousOwner)
     const PollerStatus &poller = pollerStatus();
     orphanOwner = poller.running && !previousOwner.isEmpty() && poller.startedBy == previousOwner ? previousOwner
                                                                                                     : QString();
-    OBD2PollSet::PollSet set;
-    offerPending = layout.obd2.value("onOpen").toString() != "off" && pollOffer(&set) != PollOffer::None;
+    hintDismissed = false;
     autoStartedPoll = false;
+    //the file's own poll set; without one, the PIDs its widgets show (question 8: offered, never written)
+    if (!layout.obd2.isEmpty()) setOffer(layout.obd2.value("onOpen").toString() != "off" ? layout.obd2 : QJsonObject());
+    else setOffer(pollThemSet());
     if (!offerPending) releaseOrphan();
+    updatePollHints();
     updatePollBar();
+}
+
+void DashboardWindow::setOffer(const QJsonObject &set)
+{
+    offeredSet = set;
+    offerNotes.clear();
+    if (!offerFromFile() && !set.isEmpty()) offerNotes = DashPollSet::fromLayout(currentLayout(), dbcHandler).leftOut;
+    OBD2PollSet::PollSet parsed;
+    offerPending = pollOffer(&parsed) != PollOffer::None;
 }
 
 void DashboardWindow::offerPollSet()
 {
-    OBD2PollSet::PollSet set;
-    offerPending = pollOffer(&set) != PollOffer::None;
+    setOffer(pollThemSet());
+    updatePollBar();
+}
+
+QJsonObject DashboardWindow::pollThemSet() const
+{
+    const DashPollSet::Result fromWidgets = DashPollSet::fromLayout(currentLayout(), dbcHandler);
+    if (layout.obd2.isEmpty()) return fromWidgets.hasPids() ? fromWidgets.set.toJson() : QJsonObject();
+    OBD2PollSet::PollSet own;
+    if (!OBD2PollSet::PollSet::fromJson(layout.obd2, &own)) return QJsonObject();
+    if (!fromWidgets.hasPids() || !OBD2PollSet::sameBus(own, fromWidgets.set)) return layout.obd2;
+    OBD2PollSet::PollSet pids = fromWidgets.set;
+    pids.dtcIntervalMs = 0; //the file says how often codes are read
+    if (OBD2PollSet::covers(own, pids)) return layout.obd2;
+    QJsonObject joined = layout.obd2; //keys this version doesn't know, and onOpen, stay
+    const QJsonObject written = OBD2PollSet::merged(own, pids).toJson();
+    for (auto it = written.constBegin(); it != written.constEnd(); ++it) joined[it.key()] = it.value();
+    return joined;
+}
+
+void DashboardWindow::updatePollHints()
+{
+    QHash<SignalRef, QString> reasons;
+    QList<DashPollSet::Pid> pids;
+    const PollerStatus status = pollerStatus();
+    //only live, with a poller to ask: a loaded log or a bus that can't send gets no nagging
+    if (pollerLink.hasPollSetLink() && !reviewing)
+    {
+        for (DashWidget *widget : allWidgets())
+        {
+            const DashWidgetConfig &cfg = widget->config();
+            for (const SignalRef &ref : cfg.signalRefs)
+            {
+                DashPollSet::Pid pid;
+                if (!DashPollSet::pidOf(ref, dbcHandler, &pid) || DashPollSet::isPolled(pid, status)) continue;
+                if (!sender->busProblem(pid.bus).isEmpty()) continue;
+                const SignalValue v = hub->value(ref);
+                if (v.hasValue && !hub->isStale(ref, cfg.staleMs > 0 ? cfg.staleMs : 5000)) continue; //asked by something
+                reasons.insert(ref, tr("%1 isn't in the OBD-II Poller's poll.").arg(DashPollSet::pidText(pid)));
+                if (!pids.contains(pid)) pids.append(pid);
+            }
+        }
+    }
+    if (int(pids.size()) == notPolledPids && reasons == hub->notPolledReasons()) return;
+    notPolledPids = int(pids.size());
+    hub->setNotPolled(reasons);
+    for (DashWidget *w : allWidgets()) w->update();
     updatePollBar();
 }
 
@@ -905,7 +982,13 @@ void DashboardWindow::releaseOrphan()
 
 void DashboardWindow::answerPollOffer(PollAnswer answer)
 {
-    if (!offerPending) return;
+    if (!offerPending)
+    {
+        if (answer != PollAnswer::NotNow) return;
+        hintDismissed = true; //the "not polled" line
+        updatePollBar();
+        return;
+    }
     if (reviewing)
     {
         showPollerNote(tr("Polling isn't started in log review: click Live first."));
@@ -921,21 +1004,21 @@ void DashboardWindow::answerPollOffer(PollAnswer answer)
     switch (answer)
     {
     case PollAnswer::Start:
-        if (pollAlwaysCheck->isChecked()) setAlwaysStartPolling(true);
+        if (pollAlwaysCheck->isChecked() && offerFromFile()) setAlwaysStartPolling(true);
         orphanOwner.clear();
-        showPollerNote(pollerLink.usePollSet(layout.obd2, PollerLink::Use::Start, owner));
+        showPollerNote(pollerLink.usePollSet(offeredSet, PollerLink::Use::Start, owner));
         break;
     case PollAnswer::Add:
         orphanOwner.clear(); //this file owns the poll now
-        showPollerNote(pollerLink.usePollSet(layout.obd2, PollerLink::Use::Add, owner));
+        showPollerNote(pollerLink.usePollSet(offeredSet, PollerLink::Use::Add, owner));
         break;
     case PollAnswer::Replace:
         orphanOwner.clear();
-        showPollerNote(pollerLink.usePollSet(layout.obd2, PollerLink::Use::Replace, owner));
+        showPollerNote(pollerLink.usePollSet(offeredSet, PollerLink::Use::Replace, owner));
         break;
     case PollAnswer::LoadOnly:
         releaseOrphan();
-        showPollerNote(pollerLink.usePollSet(layout.obd2, PollerLink::Use::Load, owner));
+        showPollerNote(pollerLink.usePollSet(offeredSet, PollerLink::Use::Load, owner));
         break;
     case PollAnswer::NotNow:
         releaseOrphan();
@@ -957,7 +1040,8 @@ void DashboardWindow::stopPolling()
 void DashboardWindow::updatePollBar()
 {
     const QList<QWidget *> parts = {pollStartButton, pollAddButton, pollReplaceButton, pollLoadButton,
-                                    pollNotNowButton, pollAlwaysCheck, pollStopButton, pollForgetButton, pollShowButton};
+                                    pollNotNowButton, pollAlwaysCheck, pollStopButton, pollForgetButton, pollShowButton,
+                                    pollThemButton};
     auto show = [&](std::initializer_list<QWidget *> shown, const QString &text) {
         for (QWidget *w : parts) w->setVisible(std::find(shown.begin(), shown.end(), w) != shown.end());
         pollLabel->setText(text);
@@ -979,27 +1063,31 @@ void DashboardWindow::updatePollBar()
             if (!orphanOwner.isEmpty())
             {
                 orphanOwner.clear();
-                pollerLink.usePollSet(layout.obd2, PollerLink::Use::Add, owner);
+                pollerLink.usePollSet(offeredSet, PollerLink::Use::Add, owner);
             }
             showPollerNote(tr("Already polling what this dashboard needs."));
         }
-        else if (offer == PollOffer::Start && alwaysStartsPolling() && busProblem.isEmpty() && isVisible())
+        else if (offer == PollOffer::Start && offerFromFile() && alwaysStartsPolling() && busProblem.isEmpty()
+                 && isVisible())
         {
             //the user's own choice for this file and this poll set, on this computer
             offerPending = false;
             autoStartedPoll = true;
             orphanOwner.clear();
-            showPollerNote(pollerLink.usePollSet(layout.obd2, PollerLink::Use::Start, owner));
+            showPollerNote(pollerLink.usePollSet(offeredSet, PollerLink::Use::Start, owner));
         }
         else if (offer == PollOffer::Start)
         {
-            QString text = tr("This dashboard polls %1 with the OBD-II Poller.").arg(set.describe());
+            QString text = offerFromFile()
+                               ? tr("This dashboard polls %1 with the OBD-II Poller.").arg(set.describe())
+                               : tr("This dashboard shows OBD-II PIDs that nothing is polling: %1.").arg(set.describe());
+            if (!offerNotes.isEmpty()) text += " " + offerNotes.join(" ");
             if (!busProblem.isEmpty()) text += " " + tr("Can't start: %1").arg(busProblem);
             pollStartButton->setEnabled(busProblem.isEmpty());
             pollStartButton->setToolTip(busProblem.isEmpty() ? tr("Load this dashboard's poll set into the OBD-II "
                                                                   "Poller and start it")
                                                              : busProblem);
-            if (filePath.isEmpty()) show({pollStartButton, pollLoadButton, pollNotNowButton}, text);
+            if (filePath.isEmpty() || !offerFromFile()) show({pollStartButton, pollLoadButton, pollNotNowButton}, text);
             else show({pollStartButton, pollLoadButton, pollNotNowButton, pollAlwaysCheck}, text);
             return;
         }
@@ -1033,10 +1121,24 @@ void DashboardWindow::updatePollBar()
         }
         else if (mine) text = tr("Polling for this dashboard: %1.").arg(what);
         else text = tr("The OBD-II Poller is polling %1.").arg(what);
+        if (notPolledPids > 0)
+        {
+            text += " " + (notPolledPids == 1 ? tr("1 PID this dashboard shows isn't in it.")
+                                              : tr("%1 PIDs this dashboard shows aren't in it.").arg(notPolledPids));
+            shown << pollThemButton;
+        }
         if (pollerLink.showPoller) shown << pollShowButton;
         for (QWidget *w : parts) w->setVisible(shown.contains(w));
         pollLabel->setText(text);
         pollBanner->show();
+        return;
+    }
+    if (notPolledPids > 0 && !hintDismissed && !reviewing)
+    {
+        show({pollThemButton, pollNotNowButton},
+             notPolledPids == 1 ? tr("1 OBD-II PID on this dashboard isn't polled, so its value won't come.")
+                                : tr("%1 OBD-II PIDs on this dashboard aren't polled, so their values won't come.")
+                                      .arg(notPolledPids));
         return;
     }
     pollBanner->hide();
@@ -1057,7 +1159,7 @@ QStringList DashboardWindow::pollBarButtons() const
     QStringList list;
     if (!isPollBarShown()) return list;
     for (QPushButton *b : {pollStartButton, pollAddButton, pollReplaceButton, pollLoadButton, pollNotNowButton,
-                           pollStopButton, pollForgetButton, pollShowButton})
+                           pollStopButton, pollForgetButton, pollThemButton, pollShowButton})
         if (!b->isHidden()) list << b->text();
     return list;
 }
@@ -1066,6 +1168,11 @@ void DashboardWindow::editPollSet()
 {
     PollSetDialog dialog(layout.obd2, this);
     if (pollerLink.currentPollSet) dialog.setFromPoller(pollerLink.currentPollSet);
+    dialog.setFromLayout([this](QStringList *leftOut) {
+        const DashPollSet::Result result = DashPollSet::fromLayout(currentLayout(), dbcHandler);
+        if (leftOut) *leftOut = result.leftOut;
+        return result.set;
+    });
     dialog.setAlwaysStart(alwaysStartsPolling(), !filePath.isEmpty());
     if (dialog.exec() != QDialog::Accepted) return;
     if (dialog.forgetAlwaysStart()) setAlwaysStartPolling(false);
@@ -1412,6 +1519,7 @@ void DashboardWindow::updateReviewBanner()
 {
     reviewLabel->setText(reviewText());
     reviewBanner->setVisible(reviewing);
+    updatePollHints(); //none while reviewing
     updatePollBar(); //the offer waits while reviewing
 }
 
@@ -1548,6 +1656,7 @@ void DashboardWindow::editDerivedSignals()
 void DashboardWindow::refresh()
 {
     hub->resolve(); //a DBC loaded, removed or edited since the last batch
+    updatePollHints(); //a value going stale, a widget added
     repaintWidgets(); //stale state changes with time alone
     updateStatus();
     if (isSignalsPanelVisible()) signalTree->populateIfChanged();
@@ -1685,6 +1794,7 @@ void DashboardWindow::controlsArmedChanged(bool armed)
 
 void DashboardWindow::connectionsChanged()
 {
+    updatePollHints();
     updatePollBar(); //Start Polling waits for the poll set's bus to be able to send
     if (!controlsArmed()) return;
     for (ControlWidget *control : controls())
@@ -1716,7 +1826,7 @@ void DashboardWindow::hideEvent(QHideEvent *event)
     if (!event->spontaneous() && !isMinimized() && pollerLink.stopPolling)
     {
         releaseOrphan();
-        if (!pollerLink.stopPolling(pollOwnerPath()).isEmpty() && !layout.obd2.isEmpty()) offerPending = true;
+        if (!pollerLink.stopPolling(pollOwnerPath()).isEmpty()) setOffer(pollThemSet());
         autoStartedPoll = false;
     }
     QDialog::hideEvent(event);
@@ -1769,6 +1879,7 @@ void DashboardWindow::editTriggers()
     dialog.setMessageSources(seenMessages(), numBuses);
     dialog.setFindFunction([this](const DashTrigger &t) { return findInLog(t); });
     dialog.setReviewFunction([this](double seconds) { reviewAt(seconds); });
+    dialog.setDtcNote(dtcTriggerNote());
     if (dialog.exec() != QDialog::Accepted) return;
     if (dialog.triggers() == layout.triggers) return;
     setTriggers(dialog.triggers());

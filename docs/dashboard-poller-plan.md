@@ -393,7 +393,18 @@ poller is stopped) is in. Tests: `TestObd2Window::testPollSetForgiving`, `testPo
   `docs/sdash-examples/` (an OBD page: the Astra's five PIDs with a DTC list), `help/dashboard.md` (OBD-II Polling),
   `help/obd2.md` (polling started by a dashboard; who stops it), `FORK-CHANGES.md`.
 
-### 9d: hints, and the poll set from the layout (`dashboard-poll-hints`)
+### 9d: hints, and the poll set from the layout (`dashboard-poll-hints`, built 2026-12-06)
+
+As built (stacked on 9c): `DashPollSet` in `dashboard/dashpollset.{h,cpp}` (`pidOf`, `fromLayout`, `showsDtcs`,
+`isPolled`, `pidText`); the bus is the reference's, else the bus its DBC file is attached to, else 0. The hint count
+lives in the poll bar (no separate status line): "N OBD-II PIDs on this dashboard aren't polled..." with Poll Them
+and Not Now, or appended to the polling line while a poll runs. A value counts when its PID isn't polled, its bus can
+send, and it is missing or stale. `DashboardWindow::pollThemSet()` is the derived set, or the file's set merged with
+the derived PIDs when they're on its bus and not covered (unknown keys kept). An offer that isn't the file's own set
+never auto-starts and never offers "always". `SignalHub::setNotPolled()` carries the tooltip reasons;
+`DtcListWidget::emptyText()`, `DashTriggerDialog::setDtcNote()`, `PollSetDialog::setFromLayout()`/`useLayout()`.
+`TestDashboard` 172 under ASan/UBSan.
+
 
 - `DashPollSet::fromLayout()`; "not polled" tags; the status count with Poll Them; the bar for files with PID signals
   and no `obd2` key; the "nothing is asking for codes" lines in the DTC list and Triggers dialog; the missing-DBC

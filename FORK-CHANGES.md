@@ -41,6 +41,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9a: the dashboard follows the OBD-II Poller: DTC lists read the UDS ECUs listed in the poller (on its bus, not saved, shown in DTC Settings) and say when their filter or DTC Settings hides what the poller reads | `dashboard-poller-link` | not offered yet |
 | Signal dashboard, phase 9b: Read DTCs from the dashboard: the DTC list's right-click menu and empty-list links have the OBD-II Poller read the codes now or every 5 s (finding the ECUs first); the poller sends | `dashboard-read-dtcs` | not offered yet |
 | Signal dashboard, phase 9c: the poll set in the `.sdash` (`obd2` key): offered in a bar when the file opens (Start Polling, Load Only, Add to Current Poll / Replace), an opt-in "always start" kept on this computer only, a polling line with Stop, a poll the dashboard started stops when it closes; Options > OBD-II Polling... | `dashboard-poll-set` | not offered yet |
+| Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -178,6 +179,25 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-06: The dashboard says when its OBD-II PIDs aren't polled (`dashboard-poll-hints`, dashboard phase 9d)
+
+- A new `dashboard/dashpollset.*` works out which OBD-II PIDs a layout shows from its signals' names (messages
+  `OBD2_ECU_7E8` or `OBD2_ECU_18DAF110`, signals `PID_0C_...`, as Make DBC writes them; supported-PID bitmaps
+  skipped), over widgets, derived signals' inputs and triggers' inputs, so it works without the DBC loaded. One
+  poller polls one bus: PIDs on other buses or addressing are left out and reported. DTC widgets and DTC triggers
+  add reading DTCs every 5 s.
+- Live, with the poller linked: a widget whose PID isn't polled shows "not polled" (tooltip: which PID, which ECU);
+  the bar counts them with **Poll Them** and **Not Now**, and the polling line says how many the running poll misses.
+  Poll Them offers the worked-out set, or the file's own with the missing PIDs added. Nothing in log review or while
+  the bus can't send.
+- A file with PID signals and no `obd2` key is offered the worked-out set on open; it's never written to the file
+  and never "always started". Read DTCs Now with the poller stopped loads it too.
+- **From Layout** in Options > OBD-II Polling... fills the form from the layout, keeping its UDS ECUs and mask.
+- DTC lists and the Triggers dialog say "Nothing is asking for trouble codes" when the poller isn't reading DTCs; a
+  missing `OBD2_ECU_` message's tooltip points to Make DBC....
+- Tests: `TestDashboard` 172 (`testDashPollSetFromLayout`, `testPollHints`, `testDtcCodesHint`,
+  `testPollSetDialogFromLayout`) under ASan/UBSan. Docs: `help/dashboard.md`, `docs/sdash-format.md`.
 
 ### 2026-12-06: The dashboard brings its OBD-II polling with it (`dashboard-poll-set`, dashboard phase 9c)
 

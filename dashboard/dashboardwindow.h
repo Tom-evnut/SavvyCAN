@@ -113,6 +113,16 @@ public:
     void setAlwaysStartPolling(bool on);
     static QString pollSetHash(const QJsonObject &obd2); //onOpen left out
     QString pollOwnerPath() const; //what the poller's startedBy holds while this dashboard owns the poll
+
+    //Phase 9d: OBD-II PID signals (from a DBC made by the poller's Make DBC) that the poller doesn't ask for while
+    //it could (live, the bus can send, no fresh value): their widgets say "not polled", and the bar counts them
+    //with Poll Them. A file with PID signals and no poll set offers the one worked out from them; nothing is
+    //written to the file unless it's saved from Options > OBD-II Polling....
+    void updatePollHints();
+    int notPolledCount() const { return notPolledPids; }
+    QJsonObject pollThemSet() const; //the file's poll set, with the PIDs its widgets show added; else those PIDs
+    QJsonObject offeredPollSet() const { return offeredSet; } //what the bar offers now
+    QString dtcTriggerNote() const; //under a DTC trigger in Triggers...: when nothing asks for codes
     DashWidget *addEventLog();
     DashWidget *addWidgetOfType(const QString &type); //default size, first free space, no signal
 
@@ -274,6 +284,12 @@ private:
     bool offerPending = false;    //the file's poll set waits for the user's answer
     bool autoStartedPoll = false; //started on open by the "always" choice
     QString orphanOwner;          //the previous file, whose poll runs until this file's offer is answered
+    QJsonObject offeredSet;       //what the offer is for: the file's poll set, or one worked out from the layout
+    QStringList offerNotes;       //PIDs left out of a worked-out set (other buses)
+    bool offerFromFile() const { return !layout.obd2.isEmpty() && offeredSet == layout.obd2; }
+    void setOffer(const QJsonObject &set);
+    int notPolledPids = 0;
+    bool hintDismissed = false; //Not Now on the "not polled" line, until another file opens
 
     QSplitter *splitter;
     QWidget *signalPanel;
@@ -294,6 +310,7 @@ private:
     QPushButton *pollStopButton;
     QPushButton *pollShowButton;
     QPushButton *pollForgetButton;
+    QPushButton *pollThemButton;
     QCheckBox *pollAlwaysCheck;
     QAction *pauseAction;
     QAction *armAction;

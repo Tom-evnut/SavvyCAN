@@ -35,6 +35,8 @@
 #include "dashboard/dashimport.h"
 #include "dashboard/pastelayoutdialog.h"
 #include "dashboard/pollsetdialog.h"
+#include "dashboard/dashpollset.h"
+#include <QLabel>
 #include <QCheckBox>
 #include <QPushButton>
 #include <QTableWidget>
@@ -227,6 +229,11 @@ private slots:
     void testPollAlwaysStart();
     void testPollStopsWithDashboard();
     void testPollSetDialog();
+    //phase 9d: hints, and the poll set from the layout
+    void testDashPollSetFromLayout();
+    void testPollHints();
+    void testDtcCodesHint();
+    void testPollSetDialogFromLayout();
 
     //phase 7b: controls that send frames
     void testControlSettings();
@@ -6517,6 +6524,298 @@ void TestDashboard::testPollSetDialog()
     dialog.showPollSet(OBD2PollSet::PollSet());
     QVERIFY(dialog.readForm(&out, &error));
     QVERIFY(out.isEmpty());
+}
+
+static SignalRef obdRef(const QString &ecu, const QString &pid, int bus = 0, const QString &name = "Value")
+{
+    SignalRef r;
+    r.file = "OBD2_bus0.dbc";
+    r.message = "OBD2_ECU_" + ecu;
+    r.signal = QString("PID_%1_%2").arg(pid, name);
+    r.bus = bus;
+    return r;
+}
+
+static DashWidgetConfig obdValue(const SignalRef &r, int x, const QString &type = "value")
+{
+    DashWidgetConfig w;
+    w.type = type;
+    w.x = x;
+    w.y = 0;
+    w.w = 2;
+    w.h = 2;
+    w.signalRefs = {r};
+    return w;
+}
+
+void TestDashboard::testDashPollSetFromLayout()
+{
+    DashLayout layout = DashLayout::blank();
+    QList<DashWidgetConfig> &widgets = layout.pages[0].widgets;
+    widgets << obdValue(obdRef("7E8", "0C", -1, "EngineSpeed"), 0)  //the DBC isn't loaded: bus 0
+            << obdValue(obdRef("7e8", "0D", 0, "VehicleSpeed"), 2)
+            << obdValue(obdRef("7E8", "0C", 0, "EngineSpeed"), 4, "gauge") //the same PID again
+            << obdValue(obdRef("7E8", "00", 0, "SupportedPids"), 6)       //discovery asks those
+            << obdValue(obdRef("18DAF110", "0C", 0, "EngineSpeed"), 8)    //29-bit: left out
+            << obdValue(obdRef("7E8", "0C", 2, "EngineSpeed"), 10)        //another bus: left out
+            << obdValue(ref("ENGINE", "RPM"), 0);                         //not OBD-II
+    DerivedSignal power;
+    power.name = "Power";
+    power.expression = "a";
+    power.inputs = {{"a", obdRef("7E8", "05", 0, "CoolantTemp")}};
+    layout.derived = {power};
+    DashTrigger hot;
+    hot.name = "Throttle";
+    hot.expression = "t > 90";
+    hot.inputs = {{"t", obdRef("7E9", "11", 0, "ThrottlePosition")}};
+    layout.triggers = {hot};
+
+    DashPollSet::Result result = DashPollSet::fromLayout(layout, dbc);
+    QCOMPARE(result.set.bus, 0);
+    QVERIFY(!result.set.addressing29);
+    QCOMPARE(result.set.items.size(), 4);
+    QCOMPARE(result.set.items[0], (OBD2PollSet::Item{0x7E8, 0x0C, 0}));
+    QCOMPARE(result.set.items[1], (OBD2PollSet::Item{0x7E8, 0x0D, 0}));
+    QCOMPARE(result.set.items[2], (OBD2PollSet::Item{0x7E8, 0x05, 0})); //a derived signal's input
+    QCOMPARE(result.set.items[3], (OBD2PollSet::Item{0x7E9, 0x11, 0})); //a trigger's input
+    QCOMPARE(result.set.dtcIntervalMs, 0); //no DTC list, DTC event log or DTC trigger
+    QCOMPARE(result.leftOut, (QStringList{"1 PID on 29-bit addressing left out: one poller, one bus.",
+                                          "1 PID on bus 2 left out: one poller, one bus."}));
+
+    //showing codes adds reading them every 5 s; an event log only with DTC events
+    DashWidgetConfig log;
+    log.type = "eventlog";
+    log.setShowDtcEvents(false);
+    widgets << log;
+    QCOMPARE(DashPollSet::fromLayout(layout, dbc).set.dtcIntervalMs, 0);
+    widgets.last().setShowDtcEvents(true);
+    QCOMPARE(DashPollSet::fromLayout(layout, dbc).set.dtcIntervalMs, 5000);
+    widgets.removeLast();
+    layout.triggers[0].onDtc = true;
+    QVERIFY(DashPollSet::showsDtcs(layout));
+
+    //29-bit names; the most PIDs win
+    DashLayout trucks = DashLayout::blank();
+    trucks.pages[0].widgets << obdValue(obdRef("18DAF110", "0C"), 0) << obdValue(obdRef("18DAF110", "0D"), 2)
+                            << obdValue(obdRef("7E8", "0C"), 4);
+    result = DashPollSet::fromLayout(trucks, dbc);
+    QVERIFY(result.set.addressing29);
+    QCOMPARE(result.set.items.size(), 2);
+    QCOMPARE(result.set.items[0].ecu, 0x18DAF110u);
+    QCOMPARE(DashPollSet::pidText(result.pids[0]), QString("PID 0C from 0x18DAF110"));
+    QVERIFY(!DashPollSet::fromLayout(DashLayout::blank(), dbc).hasPids());
+
+    //the bus the DBC file is attached to, when the reference names none
+    QVERIFY(DashPollSet::isObdMessage("OBD2_ECU_7E8"));
+    QVERIFY(!DashPollSet::isObdMessage("OBD2_ECU_7E"));
+    DashPollSet::Pid pid;
+    QVERIFY(!DashPollSet::pidOf(ref("ENGINE", "RPM"), dbc, &pid));
+    QVERIFY(!DashPollSet::pidOf(SignalRef::derivedSignal("PID_0C_X"), dbc, &pid));
+
+    //polled: running, same bus and addressing, that ECU or all
+    PollerStatus poller;
+    QVERIFY(DashPollSet::pidOf(obdRef("7E8", "0C"), dbc, &pid));
+    QVERIFY(!DashPollSet::isPolled(pid, poller));
+    poller.exists = poller.running = true;
+    poller.items = {{0, 0x0C, 0}};
+    QVERIFY(DashPollSet::isPolled(pid, poller));
+    poller.items = {{0x7E9, 0x0C, 0}};
+    QVERIFY(!DashPollSet::isPolled(pid, poller));
+    poller.items = {{0x7E8, 0x0C, 1000}};
+    QVERIFY(DashPollSet::isPolled(pid, poller));
+    poller.bus = 1;
+    QVERIFY(!DashPollSet::isPolled(pid, poller));
+    poller.bus = 0;
+    poller.running = false;
+    QVERIFY(!DashPollSet::isPolled(pid, poller));
+}
+
+void TestDashboard::testPollHints()
+{
+    FakePoller poller;
+    auto window = std::make_unique<DashboardWindow>(&frames, dbc, 2);
+    poller.window = window.get();
+    int sends = 0;
+    window->setSendCallback([&](const CommFrame &, QString *) { sends++; return true; });
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+    DashLayout layout = DashLayout::blank();
+    layout.pages[0].widgets << obdValue(obdRef("7E8", "0C", 0, "EngineSpeed"), 0)
+                            << obdValue(obdRef("7E8", "0D", 0, "VehicleSpeed"), 2)
+                            << obdValue(ref("ENGINE", "RPM"), 4);
+    window->setDashLayout(layout);
+    const SignalRef rpm = obdRef("7E8", "0C", 0, "EngineSpeed");
+
+    //no poller to ask: nothing said
+    QCOMPARE(window->notPolledCount(), 0);
+    window->setPollerLink(poller.link());
+    QCOMPARE(window->notPolledCount(), 2);
+    QCOMPARE(window->signalHub()->notPolledReason(rpm), QString("PID 0C from 0x7E8 isn't in the OBD-II Poller's poll."));
+    QVERIFY(window->signalHub()->notPolledReason(ref("ENGINE", "RPM")).isEmpty());
+    QCOMPARE(window->pollBarText(), QString("2 OBD-II PIDs on this dashboard aren't polled, so their values won't come."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Not Now", "Poll Them"}));
+    QVERIFY(poller.calls.isEmpty());
+
+    //Poll Them: the PIDs offered as a poll set of their own; "always" is only for a file's own set
+    window->findChild<QPushButton *>("pollThem")->click();
+    QVERIFY(window->isPollOfferPending());
+    QCOMPARE(window->pollBarText(), QString("This dashboard shows OBD-II PIDs that nothing is polling: 2 PIDs from 0x7E8 "
+                                            "on bus 0."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Start Polling", "Load Only", "Not Now"}));
+    QVERIFY(window->findChild<QCheckBox *>("pollAlways")->isHidden());
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QCOMPARE(poller.calls, QStringList{"Start (unsaved dashboard)"});
+    QCOMPARE(window->notPolledCount(), 0);
+    QVERIFY(window->signalHub()->notPolledReason(rpm).isEmpty());
+    QVERIFY(window->pollSet().isEmpty()); //nothing written
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Stop", "Show Poller"}));
+
+    //the user's poll without one of them: said on the polling line, and Poll Them adds it
+    poller.userPolls(R"({"bus": 0, "items": [{"ecu": "0x7E8", "pid": "0x0C"}]})");
+    QCOMPARE(window->notPolledCount(), 1);
+    QCOMPARE(window->pollBarText(), QString("The OBD-II Poller is polling 1 PID from 0x7E8 on bus 0. 1 PID this dashboard "
+                                            "shows isn't in it."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Stop", "Poll Them", "Show Poller"}));
+    window->findChild<QPushButton *>("pollThem")->click();
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Add to Current Poll", "Replace", "Not Now"}));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Add);
+    QCOMPARE(poller.calls.last(), QString("Add (unsaved dashboard)"));
+    QCOMPARE(window->notPolledCount(), 0);
+
+    //none in log review, or while the bus can't send; Not Now hides the line
+    window->stopPolling();
+    QCOMPARE(window->notPolledCount(), 2);
+    window->reviewAt(0.0);
+    QCOMPARE(window->notPolledCount(), 0);
+    QVERIFY(!window->isPollBarShown());
+    window->endReview();
+    QCOMPARE(window->notPolledCount(), 2);
+    window->setBusCheck([](int) { return QString("The connection for bus 0 isn't connected."); });
+    window->connectionsChanged();
+    QCOMPARE(window->notPolledCount(), 0);
+    window->setBusCheck([](int) { return QString(); });
+    window->connectionsChanged();
+    QCOMPARE(window->notPolledCount(), 2);
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    QVERIFY(!window->isPollBarShown());
+    QCOMPARE(window->notPolledCount(), 2); //the widgets still say so
+
+    //Read DTCs with the poller stopped loads the worked-out set (it has the bus)
+    poller.calls.clear();
+    window->readDtcsNow();
+    QCOMPARE(poller.calls, (QStringList{"Load (unsaved dashboard)", "read"}));
+
+    //a file with PID signals and no poll set: offered on open, never written to the file
+    QString error;
+    const QString path = dir.filePath("pids.sdash");
+    QVERIFY(layout.save(path, &error));
+    QVERIFY(window->openFile(path, &error));
+    QVERIFY(window->isPollOfferPending());
+    QVERIFY(window->pollBarText().startsWith("This dashboard shows OBD-II PIDs that nothing is polling"));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QCOMPARE(poller.calls.last(), QString("Start pids.sdash"));
+    QVERIFY(!window->isDirty());
+    QVERIFY(window->pollSet().isEmpty());
+    DashLayout again;
+    QVERIFY(again.load(path, &error));
+    QVERIFY(again.obd2.isEmpty());
+    window->stopPolling();
+
+    //a file whose poll set misses a PID its widgets show: opening offers the file's own; Poll Them adds the PID
+    layout.obd2 = QJsonDocument::fromJson(R"({"bus": 0, "items": [{"ecu": "0x7E8", "pid": "0x0C"}],
+                                              "dtcIntervalMs": 5000, "comment": "kept"})").object();
+    QVERIFY(layout.save(path, &error));
+    QVERIFY(window->openFile(path, &error));
+    QCOMPARE(window->offeredPollSet(), layout.obd2);
+    QCOMPARE(window->pollBarText(), QString("This dashboard polls 1 PID from 0x7E8 and DTCs every 5 s on bus 0 with the "
+                                            "OBD-II Poller."));
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    const QJsonObject both = window->pollThemSet();
+    QCOMPARE(both["comment"].toString(), QString("kept"));
+    QCOMPARE(both["dtcIntervalMs"].toInt(), 5000);
+    QCOMPARE(both["items"].toArray().size(), 2);
+    //...and covered, the file's own as it is
+    layout.obd2["items"] = QJsonDocument::fromJson(R"([{"ecu": "all", "pid": "0x0C"}, {"ecu": "all", "pid": "0x0D"}])").array();
+    window->setPollSet(layout.obd2);
+    QCOMPARE(window->pollThemSet(), layout.obd2);
+
+    QCOMPARE(sends, 0);
+    poller.window = nullptr;
+}
+
+void TestDashboard::testDtcCodesHint()
+{
+    FakePoller poller;
+    DashboardWindow window(&frames, dbc, 1);
+    poller.window = &window;
+    window.resize(1000, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *list = qobject_cast<DtcListWidget *>(window.addDtcList());
+    QVERIFY(list);
+
+    //no poller to ask: the usual text; nothing to say under a DTC trigger
+    QVERIFY(list->emptyText().startsWith("No DTCs seen yet."));
+    QVERIFY(window.dtcTriggerNote().isEmpty());
+
+    //a poller that isn't reading codes
+    window.setPollerLink(poller.link());
+    QCOMPARE(list->emptyText(), QString("Nothing is asking for trouble codes: the OBD-II Poller isn't reading DTCs."));
+    QVERIFY(window.dtcTriggerNote().startsWith("Nothing is asking for trouble codes"));
+    DashTriggerDialog dialog({}, dbc, {"Page 1"});
+    dialog.addTrigger();
+    DashTrigger onDtc = dialog.current();
+    onDtc.onDtc = true;
+    dialog.setCurrent(onDtc);
+    dialog.setDtcNote(window.dtcTriggerNote());
+    QVERIFY(dialog.statusText().startsWith("Nothing is asking for trouble codes"));
+
+    //reading them while polling: nothing to say
+    poller.userPolls(R"({"bus": 0, "dtcIntervalMs": 5000})");
+    QVERIFY(list->emptyText().startsWith("No DTCs seen yet."));
+    QVERIFY(window.dtcTriggerNote().isEmpty());
+
+    //in log review: the usual text
+    poller.status.running = false;
+    poller.push();
+    window.reviewAt(0.0);
+    QVERIFY(list->emptyText().startsWith("No DTCs seen yet."));
+    poller.window = nullptr;
+}
+
+void TestDashboard::testPollSetDialogFromLayout()
+{
+    QJsonObject obd2 = QJsonDocument::fromJson(R"({"bus": 1, "items": [{"pid": "0x0C"}],
+        "udsEcus": [{"name": "BCM", "request": "0x7E2", "reply": "0x7EA"}], "udsStatusMask": "0x09"})").object();
+    PollSetDialog dialog(obd2);
+    QVERIFY(!dialog.findChild<QPushButton *>("fromLayoutButton")->isEnabled());
+    OBD2PollSet::PollSet derived;
+    derived.bus = 0;
+    derived.items = {{0x7E8, 0x0C, 0}, {0x7E8, 0x0D, 0}};
+    derived.dtcIntervalMs = 5000;
+    dialog.setFromLayout([derived](QStringList *leftOut) {
+        *leftOut = QStringList{"1 PID on bus 2 left out: one poller, one bus."};
+        return derived;
+    });
+    QVERIFY(dialog.findChild<QPushButton *>("fromLayoutButton")->isEnabled());
+    dialog.useLayout();
+    QJsonObject out;
+    QVERIFY(dialog.readForm(&out));
+    OBD2PollSet::PollSet set;
+    QVERIFY(OBD2PollSet::PollSet::fromJson(out, &set));
+    QCOMPARE(set.bus, 0);
+    QCOMPARE(set.items, derived.items);
+    QCOMPARE(set.dtcIntervalMs, 5000);
+    QCOMPARE(set.udsEcus.size(), 1); //kept
+    QCOMPARE(set.udsStatusMask, 0x09);
+    QCOMPARE(dialog.findChild<QLabel *>("layoutNote")->text(), QString("1 PID on bus 2 left out: one poller, one bus."));
+
+    //a layout without PIDs: said, the form left alone
+    dialog.setFromLayout([](QStringList *) { return OBD2PollSet::PollSet(); });
+    dialog.useLayout();
+    QVERIFY(dialog.findChild<QLabel *>("layoutNote")->text().startsWith("This dashboard shows no OBD-II PIDs"));
+    QVERIFY(dialog.readForm(&out));
+    QCOMPARE(out["items"].toArray().size(), 2);
 }
 
 static QAction *menuAction(QMenu &menu, const QString &startsWith)

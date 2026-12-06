@@ -287,6 +287,7 @@ set(TEST_SOURCES_DASHBOARD
     ../dashboard/dashimport.cpp
     ../dashboard/pastelayoutdialog.cpp
     ../dashboard/pollsetdialog.cpp
+    ../dashboard/dashpollset.cpp
     ../bus_protocols/obd2_pollset.cpp
     ../bus_protocols/obd2_pids.cpp
     ../dashboard/signalhub.cpp

@@ -226,6 +226,26 @@ doesn't. Opening another file keeps the poll running until you answer that file'
 without a gap; Not Now, or a file without a poll set, stops it. New and pasting a layout in place of the dashboard
 stop it too. Pasting a layout with a poll set only stores it.
 
+A dashboard without a poll set can still have OBD-II PIDs on it: signals from a DBC made by the poller's Make DBC
+(messages `OBD2_ECU_7E8`, signals `PID_0C_EngineSpeed`). The dashboard works out from those names which PIDs it shows,
+so it helps when they aren't being polled (live only, not while reviewing a log or while the bus can't send):
+
+- A value whose PID isn't in the poller's poll shows **not polled** in its title instead of "stale", and its tooltip
+  says which PID from which ECU is missing. The bar counts them: "2 OBD-II PIDs on this dashboard aren't polled, so
+  their values won't come" with **Poll Them** and **Not Now**. While the poller runs without some of them, the
+  polling line says how many are missing, with Poll Them.
+- **Poll Them** offers a poll set worked out from the dashboard: every PID its widgets, derived signals and triggers
+  use (one item per ECU and PID, as often as the rate allows), and reading DTCs every 5 s when it has a DTC list, an
+  event log of DTC events or a DTC trigger. The poller polls one bus, so PIDs on another bus or addressing are left
+  out, and the bar says so. When the file has a poll set, Poll Them offers it with the missing PIDs added.
+- Opening a file that has PID signals but no poll set offers the worked-out one the same way. Nothing is written to
+  the file: to keep it, save it from Options > OBD-II Polling..., where **From Layout** fills the form with it (keeping
+  the UDS ECUs and status mask already there).
+- A DTC list with nothing to show says "Nothing is asking for trouble codes: the OBD-II Poller isn't reading DTCs"
+  when the poller isn't reading them, and the Triggers dialog says the same under a DTC trigger.
+- A signal whose `OBD2_ECU_` message isn't in a loaded DBC shows "not found", and its tooltip says that Make DBC... in
+  the OBD-II Poller writes it.
+
 In the file it's the `obd2` object (see the layout format, `docs/sdash-format.md`); `"onOpen": "off"` stops the bar
 being offered. A poll set can only name PIDs, DTC reading and UDS ECUs: it can't clear codes or send anything else,
 and the poller does all the sending.

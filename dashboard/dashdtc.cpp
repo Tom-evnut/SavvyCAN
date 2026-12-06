@@ -195,6 +195,20 @@ void DtcListWidget::addMenuActions(QMenu *menu, const QPoint &pos)
     connect(every, &QAction::triggered, this, [this](bool checked) { requestDtcPolling(checked); });
 }
 
+QString DtcListWidget::emptyText() const
+{
+    if (hub && hub->dtcTracker().replyCount() > 0) return tr("No DTCs: the ECUs that replied have none");
+    //live, with a poller to ask, and it isn't reading codes: say so, above the links
+    if (hub && canAskPoller())
+    {
+        const PollerStatus &poller = hub->dtcTracker().poller();
+        if (!(poller.running && poller.dtcIntervalMs > 0))
+            return tr("Nothing is asking for trouble codes: the OBD-II Poller isn't reading DTCs.");
+    }
+    return tr("No DTCs seen yet. Replies to OBD-II Mode 03, 07 and 0A, UDS 19 02 and KWP2000 18 requests (from the "
+              "OBD-II Poller, the UDS Scanner or a tester) show here, and J1939 DM1 and DM2 broadcasts.");
+}
+
 void DtcListWidget::paintEvent(QPaintEvent *event)
 {
     QFrame::paintEvent(event);
@@ -213,11 +227,7 @@ void DtcListWidget::paintEvent(QPaintEvent *event)
 
     if (list.isEmpty())
     {
-        QString text = hub && hub->dtcTracker().replyCount() > 0
-                           ? tr("No DTCs: the ECUs that replied have none")
-                           : tr("No DTCs seen yet. Replies to OBD-II Mode 03, 07 and 0A, UDS 19 02 and KWP2000 18 requests "
-                                "(from the OBD-II Poller, the UDS Scanner or a tester) show here, and J1939 DM1 and DM2 "
-                                "broadcasts.");
+        QString text = emptyText();
         if (!hints.isEmpty()) text += QString(2, QChar('\n')) + hints.join(QChar('\n'));
 
         //nothing has replied yet: links to have the poller ask

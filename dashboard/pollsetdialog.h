@@ -24,6 +24,9 @@ public:
     explicit PollSetDialog(const QJsonObject &obd2, QWidget *parent = nullptr);
 
     void setFromPoller(std::function<QJsonObject()> current); //enables From Poller
+    //enables From Layout: the PIDs the dashboard's signals show (DashPollSet::fromLayout), and what it leaves out
+    void setFromLayout(std::function<OBD2PollSet::PollSet(QStringList *leftOut)> derive);
+    void useLayout(); //what From Layout does: its PIDs, keeping the UDS ECUs and mask in the form
     void setAlwaysStart(bool remembered, bool hasFile);       //shows the "always start" choice, with Forget
 
     //what OK gives: the "obd2" object, empty when nothing is polled (the key goes); keys this version doesn't know are
@@ -48,6 +51,8 @@ private:
     bool forget = false;
     Action chosen = Action::None;
     std::function<QJsonObject()> fromPoller;
+    std::function<OBD2PollSet::PollSet(QStringList *)> fromLayout;
+    QLabel *layoutNote;
 
     QSpinBox *busSpin;
     QComboBox *addressingCombo;
@@ -61,6 +66,7 @@ private:
     QLabel *alwaysLabel;
     QPushButton *forgetButton;
     QPushButton *fromPollerButton;
+    QPushButton *fromLayoutButton;
 };
 
 #endif // POLLSETDIALOG_H
