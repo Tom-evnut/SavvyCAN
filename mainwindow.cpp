@@ -3316,6 +3316,32 @@ void MainWindow::showDashboard()
             }
             return text;
         };
+        //phase 9c: the dashboard's own poll set. Loading or starting it opens the poller window behind the dashboard.
+        auto showPollerBehind = [this]() {
+            if (obd2Window->isVisible()) return;
+            obd2Window->show();
+            if (dashboardWindow)
+            {
+                dashboardWindow->raise();
+                dashboardWindow->activateWindow();
+            }
+        };
+        link.usePollSet = [this, showPollerBehind](const QJsonObject &obd2, PollerLink::Use use, const QString &path) {
+            obd2WindowCreate();
+            const QString text = obd2Window->usePollSetForDashboard(obd2, use, path);
+            showPollerBehind();
+            return text;
+        };
+        link.stopPolling = [this](const QString &path) {
+            return obd2Window ? obd2Window->stopPollingForDashboard(path) : QString();
+        };
+        link.showPoller = [this]() { showObd2Window(); };
+        link.currentPollSet = [this]() {
+            return obd2Window ? obd2Window->currentPollSet().toJson() : QJsonObject();
+        };
+        link.renameOwner = [this](const QString &from, const QString &to) {
+            if (obd2Window) obd2Window->renamePollOwner(from, to);
+        };
         dashboardWindow->setPollerLink(link);
         obd2LinkChanged(); //a poller opened before the dashboard
     }

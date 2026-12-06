@@ -56,6 +56,7 @@ showing DBC signals. This document is for people and for AIs (Claude, ChatGPT, a
 | `derived` | array | none | Derived signals: values worked out by formula. See [Derived signals](#derived-signals). |
 | `triggers` | array | none | Conditions and what to do when they come true. See [Triggers](#triggers). |
 | `dtc` | object | defaults | Where DTC lists read trouble codes. See [DTC settings](#dtc-settings). |
+| `obd2` | object | none | What the OBD-II Poller should poll for this dashboard, offered when the file opens. See [OBD-II polling](#obd-ii-polling). |
 | `dbcFiles` | array of strings | none | The DBC files the signals come from. SavvyCAN writes it on save to name missing files; it is not needed when writing a layout. |
 
 Any other key is kept as it is when SavvyCAN loads and saves the file, but does nothing.
@@ -477,6 +478,42 @@ Triggers never send frames.
 ranges), `extendedAddressing` is for ECUs that put an address byte first, `descriptions` is a CSV file of code
 descriptions, and `j1939` reads DM1 and DM2. All are optional.
 
+## OBD-II polling
+
+A car's OBD-II port answers only when asked, so a dashboard showing OBD-II PIDs needs the OBD-II Poller running. The
+`obd2` object says what to ask; opening the file offers it (it never starts by itself):
+
+```json
+"obd2": {
+  "bus": 0,
+  "addressing": "11-bit",
+  "maxRequestRate": 20,
+  "items": [{"ecu": "0x7E8", "pid": "0x0C", "intervalMs": 0},
+            {"ecu": "0x7E8", "pid": "0x05", "intervalMs": 2000}],
+  "dtcIntervalMs": 5000,
+  "udsEcus": [{"name": "BCM", "request": "0x7E2", "reply": "0x7EA"}],
+  "udsStatusMask": "0xFF",
+  "onOpen": "ask"
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `bus` | integer | 0 | The bus to poll on. |
+| `addressing` | string | `"11-bit"` | `"11-bit"` (requests on 0x7DF, replies 0x7E8-0x7EF) or `"29-bit"` (0x18DB33F1, replies 0x18DAF1xx). |
+| `maxRequestRate` | integer | the poller's | The most requests a second. |
+| `items` | array | none | The Mode 01 PIDs to poll. `ecu` is the reply ID of the ECU to ask (`"0x7E8"`), or `"all"` (also when left out) for a request to every ECU; `pid` is the PID; `intervalMs` how often, 0 for as often as the rate allows. |
+| `dtcIntervalMs` | integer | 0 | Read the trouble codes (Modes 03, 07 and 0A, and the UDS ECUs' 19 02) this often while polling; 0 for not at all. |
+| `udsEcus` | array | none | UDS ECUs to read codes from: a `name`, the `request` ID and the `reply` ID. |
+| `udsStatusMask` | string | `"0xFF"` | The status mask for 19 02. |
+| `onOpen` | string | `"ask"` | `"ask"` offers the poll set in a bar when the file opens; `"off"` doesn't. There is no value that starts polling without asking. |
+
+IDs and PIDs may be hex strings with or without `0x` (`"0x0C"`, `"0C"`) or plain numbers (`12`). These are the keys
+of a `.obd` poll set saved from the OBD-II Poller, without its `format` and `version`. A poll set can only name PIDs,
+how often to read codes and UDS ECUs: it can't clear codes or ask anything else. The signals come from a DBC file made
+with the poller's **Make DBC** (messages `OBD2_ECU_7E8`, signals `PID_0C_EngineSpeed`); see
+[`sdash-examples/obd2-poll.sdash`](sdash-examples/obd2-poll.sdash).
+
 ## What SavvyCAN does with a file
 
 **Open** reads the file as written. It keeps widgets inside the page's columns (a widget too wide is narrowed, one
@@ -497,7 +534,9 @@ text around it, and with commas before a closing bracket. It then:
   object, `color` for `colour`, and `"range": [min, max]`;
 - keeps keys it doesn't know in the widget, and names them;
 - ties derived signals' and triggers' formulas to signals;
-- lists every control, the signal it sends and its bus, and arms nothing.
+- lists every control, the signal it sends and its bus, and arms nothing;
+- reads an `obd2` poll set forgivingly and stores it; pasting never starts polling (Options > OBD-II Polling... offers
+  it).
 
 It shows all of this before anything changes, then adds the result as new pages or replaces the dashboard.
 

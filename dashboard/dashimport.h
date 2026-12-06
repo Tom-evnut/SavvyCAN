@@ -96,6 +96,7 @@ private:
     void repairMessage(QJsonObject &obj, const QList<SignalRef> &refs, const QString &where);
     void readDerived(const QJsonArray &list);
     void readTriggers(const QJsonArray &list);
+    void readPollSet(const QJsonValue &value); //the "obd2" object: kept as written when it can be read
     void listControl(const DashWidgetConfig &cfg, const QString &where);
     QString widgetName(const QJsonObject &obj, const QString &type) const;
 

@@ -945,40 +945,30 @@ void Obd2Window::statsChanged()
                            .arg(s.repliesLastSecond));
 }
 
-QJsonObject Obd2Window::pollSetToJson() const
+OBD2PollSet::PollSet Obd2Window::currentPollSet() const
 {
-    QJsonArray items;
+    OBD2PollSet::PollSet set;
+    set.bus = currentBus();
+    set.addressing29 = cbAddressing->currentIndex() == 1;
+    set.maxRequestRate = spinRate->value();
     for (int row = 0; row < pidTable->rowCount(); row++)
     {
         QTableWidgetItem *poll = pidTable->item(row, COL_POLL);
         if (poll->checkState() != Qt::Checked) continue;
-        quint32 ecu = poll->data(ROLE_ECU).toUInt();
-        QJsonObject item;
-        item["ecu"] = ecu == 0 ? QString("all") : hex(ecu, ecu > 0x7FF ? 8 : 3);
-        item["pid"] = hex(poll->data(ROLE_PID).toUInt(), 2);
-        item["intervalMs"] = qMax(0, pidTable->item(row, COL_INTERVAL)->text().toInt());
-        items.append(item);
+        set.items.append({poll->data(ROLE_ECU).toUInt(), quint8(poll->data(ROLE_PID).toUInt()),
+                          qMax(0, pidTable->item(row, COL_INTERVAL)->text().toInt())});
     }
+    set.dtcIntervalMs = ckDtcPolling->isChecked() ? spinDtcSeconds->value() * 1000 : 0;
+    for (const Obd2Poller::UdsEcu &ecu : udsEcus()) set.udsEcus.append({ecu.name, ecu.requestId, ecu.replyId});
+    set.udsStatusMask = int(udsMaskEdit->text().toUInt(nullptr, 16) & 0xFF);
+    return set;
+}
 
-    QJsonObject json;
+QJsonObject Obd2Window::pollSetToJson() const
+{
+    QJsonObject json = currentPollSet().toJson();
     json["format"] = POLL_SET_FORMAT;
     json["version"] = POLL_SET_VERSION;
-    json["bus"] = qMax(0, cbBus->currentIndex());
-    json["addressing"] = cbAddressing->currentIndex() == 1 ? "29-bit" : "11-bit";
-    json["maxRequestRate"] = spinRate->value();
-    json["items"] = items;
-    json["dtcIntervalMs"] = ckDtcPolling->isChecked() ? spinDtcSeconds->value() * 1000 : 0;
-    QJsonArray uds;
-    for (const Obd2Poller::UdsEcu &ecu : udsEcus())
-    {
-        QJsonObject o;
-        o["name"] = ecu.name;
-        o["request"] = hex(ecu.requestId, ecu.requestId > 0x7FF ? 8 : 3);
-        o["reply"] = hex(ecu.replyId, ecu.replyId > 0x7FF ? 8 : 3);
-        uds.append(o);
-    }
-    if (!uds.isEmpty()) json["udsEcus"] = uds;
-    json["udsStatusMask"] = hex(udsMaskEdit->text().toUInt(nullptr, 16) & 0xFF, 2);
     return json;
 }
 
@@ -991,48 +981,100 @@ bool Obd2Window::pollSetFromJson(const QJsonObject &json, QString *error)
     if (json["format"].toString() != POLL_SET_FORMAT) return fail(tr("This isn't a SavvyCAN OBD-II poll set."));
     if (json["version"].toInt() > POLL_SET_VERSION)
         return fail(tr("This poll set was saved by a newer SavvyCAN (version %1).").arg(json["version"].toInt()));
+    OBD2PollSet::PollSet set; //read all of it before changing anything
+    if (!OBD2PollSet::PollSet::fromJson(json, &set, error)) return false;
+    applyPollSet(set, error);
+    return true;
+}
 
-    //read every item before changing anything
-    struct Item { quint32 ecu; quint8 pid; int interval; };
-    QList<Item> items;
-    for (const QJsonValue &value : json["items"].toArray())
-    {
-        QJsonObject o = value.toObject();
-        bool okEcu = true, okPid = false;
-        QString ecuString = o["ecu"].toString();
-        quint32 ecu = (ecuString == "all") ? 0 : ecuString.toUInt(&okEcu, 0);
-        uint pid = o["pid"].toString().toUInt(&okPid, 0);
-        if (!okEcu || !okPid || pid > 0xFF) return fail(tr("A PID in the poll set can't be read: %1 %2")
-                                                             .arg(ecuString, o["pid"].toString()));
-        items.append({ecu, static_cast<quint8>(pid), qMax(0, o["intervalMs"].toInt())});
-    }
-
-    int bus = json["bus"].toInt();
-    if (bus >= 0 && bus < cbBus->count()) cbBus->setCurrentIndex(bus);
-    cbAddressing->setCurrentIndex(json["addressing"].toString() == "29-bit" ? 1 : 0);
-    if (json.contains("maxRequestRate")) spinRate->setValue(json["maxRequestRate"].toInt());
-    const int dtcMs = json["dtcIntervalMs"].toInt(0);
-    setDtcPolling(dtcMs > 0, dtcMs > 0 ? qMax(1, dtcMs / 1000) : spinDtcSeconds->value());
+void Obd2Window::applyPollSet(const OBD2PollSet::PollSet &set, QString *note)
+{
+    if (set.bus < cbBus->count()) cbBus->setCurrentIndex(set.bus);
+    cbAddressing->setCurrentIndex(set.addressing29 ? 1 : 0);
+    if (set.maxRequestRate > 0) spinRate->setValue(set.maxRequestRate);
+    setDtcPolling(set.dtcIntervalMs > 0,
+                  set.dtcIntervalMs > 0 ? qMax(1, set.dtcIntervalMs / 1000) : spinDtcSeconds->value());
     QList<Obd2Poller::UdsEcu> uds;
-    for (const QJsonValue &value : json["udsEcus"].toArray())
+    for (const OBD2PollSet::UdsEcu &e : set.udsEcus)
     {
-        const QJsonObject o = value.toObject();
         Obd2Poller::UdsEcu ecu;
-        ecu.name = o["name"].toString();
-        ecu.requestId = o["request"].toString().toUInt(nullptr, 0);
-        ecu.replyId = o["reply"].toString().toUInt(nullptr, 0);
+        ecu.name = e.name;
+        ecu.requestId = e.request;
+        ecu.replyId = e.reply;
         uds.append(ecu);
     }
-    udsMaskEdit->setText(json.contains("udsStatusMask") ? json["udsStatusMask"].toString().mid(2) : QString("FF"));
+    udsMaskEdit->setText(QString::number(set.udsStatusMask & 0xFF, 16).toUpper().rightJustified(2, '0'));
     setUdsEcus(uds);
 
     updatingTable = true;
     for (int row = 0; row < pidTable->rowCount(); row++) pidTable->item(row, COL_POLL)->setCheckState(Qt::Unchecked);
     updatingTable = false;
-    for (const Item &item : items) setPolled(item.ecu, item.pid, true, item.interval);
+    for (const OBD2PollSet::Item &item : set.items) setPolled(item.ecu, item.pid, true, item.intervalMs);
+    applyPollList(); //also when the set has no PIDs: none are polled now
 
-    if (bus >= cbBus->count() && error) *error = tr("Bus %1 isn't open; using bus %2.").arg(bus).arg(cbBus->currentIndex());
-    return true;
+    if (set.bus >= cbBus->count() && note)
+        *note = tr("Bus %1 isn't open; using bus %2.").arg(set.bus).arg(cbBus->currentIndex());
+}
+
+QString Obd2Window::usePollSetForDashboard(const QJsonObject &obd2, PollerLink::Use use, const QString &dashboardPath)
+{
+    OBD2PollSet::PollSet set;
+    QString error;
+    if (!OBD2PollSet::PollSet::fromJson(obd2, &set, &error)) return error;
+    if (use == PollerLink::Use::Start && state.running) use = PollerLink::Use::Replace; //Start is offered when stopped
+    if (use == PollerLink::Use::Add && !state.running) use = PollerLink::Use::Start;
+
+    QString note;
+    if (use == PollerLink::Use::Add)
+    {
+        const OBD2PollSet::PollSet now = currentPollSet();
+        if (!OBD2PollSet::sameBus(now, set)) return tr("The poll runs on another bus or addressing; use Replace.");
+        applyPollSet(OBD2PollSet::merged(now, set), &note);
+        pollStartedBy = dashboardPath; //after applying, which made it the user's
+        scheduleLinkUpdate();
+        lblStatus->setText(tr("Added a dashboard's poll set: %1.").arg(currentPollSet().describe()));
+        return tr("Added to the poll: now %1.").arg(currentPollSet().describe());
+    }
+    startAfterDiscovery = false;
+    if (use == PollerLink::Use::Replace && state.running) stopPolling();
+    applyPollSet(set, &note);
+    const QString prefix = note.isEmpty() ? QString() : note + " ";
+    if (use == PollerLink::Use::Load) return prefix + tr("Loaded %1; not started.").arg(set.describe());
+
+    const QString problem = cantSendReason();
+    if (!problem.isEmpty()) return prefix + problem;
+    //DTCs alone need the ECUs found first, as Read DTCs while polling does
+    if (!anyPidTicked() && state.ecus.isEmpty() && udsEcus().isEmpty() && ckDtcPolling->isChecked())
+    {
+        startAfterDiscovery = true;
+        startAfterDiscoveryFor = dashboardPath;
+        discover();
+        return prefix + tr("Finding the ECUs on bus %1 first...").arg(currentBus());
+    }
+    if (!startPollingFor(dashboardPath)) return prefix + lblStatus->text();
+    lblStatus->setText(tr("Polling for a dashboard: %1.").arg(set.describe()));
+    return prefix + tr("Polling %1.").arg(set.describe());
+}
+
+QString Obd2Window::stopPollingForDashboard(const QString &dashboardPath)
+{
+    if (!dashboardPath.isEmpty())
+    {
+        startAfterDiscovery = startAfterDiscovery && startAfterDiscoveryFor != dashboardPath;
+        if (pollStartedBy != dashboardPath) return QString(); //the user's, or another file's
+    }
+    if (!state.running) return QString();
+    stopPolling();
+    lblStatus->setText(dashboardPath.isEmpty() ? tr("Stopped from the dashboard.")
+                                               : tr("Stopped: the dashboard that started it closed."));
+    return tr("Polling stopped.");
+}
+
+void Obd2Window::renamePollOwner(const QString &from, const QString &to)
+{
+    if (pollStartedBy.isEmpty() || pollStartedBy != from) return;
+    pollStartedBy = to;
+    scheduleLinkUpdate();
 }
 
 bool Obd2Window::savePollSet(const QString &filename, QString *error) const

@@ -40,6 +40,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Dashboard clock steady against bad timestamps: a lone far-off frame (garbled serial data) doesn't move it, sent frames never jump it, and an adapter clock jump during a capture is taken out instead of blanking graphs and firing Message Missing | `dashboard-clock-fix` | not offered yet |
 | Signal dashboard, phase 9a: the dashboard follows the OBD-II Poller: DTC lists read the UDS ECUs listed in the poller (on its bus, not saved, shown in DTC Settings) and say when their filter or DTC Settings hides what the poller reads | `dashboard-poller-link` | not offered yet |
 | Signal dashboard, phase 9b: Read DTCs from the dashboard: the DTC list's right-click menu and empty-list links have the OBD-II Poller read the codes now or every 5 s (finding the ECUs first); the poller sends | `dashboard-read-dtcs` | not offered yet |
+| Signal dashboard, phase 9c: the poll set in the `.sdash` (`obd2` key): offered in a bar when the file opens (Start Polling, Load Only, Add to Current Poll / Replace), an opt-in "always start" kept on this computer only, a polling line with Stop, a poll the dashboard started stops when it closes; Options > OBD-II Polling... | `dashboard-poll-set` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -177,6 +178,32 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-06: The dashboard brings its OBD-II polling with it (`dashboard-poll-set`, dashboard phase 9c)
+
+- A dashboard file can hold what the OBD-II Poller should poll for it: a new top-level `obd2` object with the keys
+  of a `.obd` poll set (bus, addressing, rate, PIDs and intervals, DTC interval, UDS ECUs, status mask) and
+  `"onOpen": "ask"` or `"off"`. **Options > OBD-II Polling...** edits it (From Poller, Import .obd..., Clear, PID
+  names from the PID table). Format version stays 1; older builds keep the key.
+- Opening such a file shows a bar: **Start Polling**, **Load Only**, **Not Now**, and "Always start this file's
+  polling on this computer", kept in QSettings under a hash of the file's path with a hash of its poll set (never in
+  the file), so a changed poll set or a moved file asks again. When the poller already runs: nothing to ask if it
+  covers the dashboard; **Add to Current Poll** (union, shorter interval wins) or **Replace** on the same bus;
+  **Replace** only on another bus or addressing. Start waits with the reason while the bus can't send; the offer
+  waits in log review.
+- While the poller runs, the bar shows what it polls with **Stop** and **Show Poller**. Closing the dashboard
+  (not minimising) stops a poll it started, unless the user changed it in the poller since; another file opened
+  keeps it until that file's offer is answered. New and Paste Layout (replace) stop it; pasting a poll set only
+  stores it. Read DTCs Now with the poller stopped loads the dashboard's poll set first.
+- Poll sets are read forgivingly (hex with or without `0x`, numbers, `ecu` left out meaning all ECUs), in a new
+  `bus_protocols/obd2_pollset.*` that the poller window's Save/Load Poll Set now uses too. A poll set can only tick
+  PIDs, set DTC reading and list UDS ECUs, so it can't ask for anything outside the poller's read-only requests;
+  the dashboard still sends nothing.
+- Docs: `docs/sdash-format.md` (OBD-II polling), `docs/sdash.schema.json` (`$defs/obd2`), a new example
+  `docs/sdash-examples/obd2-poll.sdash`, `help/dashboard.md`, `help/obd2.md`.
+- **Checked:** `TestDashboard` 168, `TestObd2Window` 35 and `TestObd2Poller` 32 tests under AddressSanitizer and
+  UBSan in the `savvycan-test:qt6.10` image; the app's changed files (MainWindow included) compile. Not yet tried on
+  a car.
 
 ### 2026-12-06: Read DTCs from the dashboard (`dashboard-read-dtcs`, dashboard phase 9b)
 

@@ -357,7 +357,27 @@ Tests: `TestObd2Window::testReadDtcsForDashboard`, `testDtcPollingForDashboard`,
   refused by `request()`).
 - Docs: `help/dashboard.md` (Trouble Codes), `help/obd2.md`, `FORK-CHANGES.md`.
 
-### 9c: the poll set in the file, the offer on open (`dashboard-poll-set`)
+### 9c: the poll set in the file, the offer on open (`dashboard-poll-set`, built 2026-12-06)
+
+As built (stacked on 9b): the poll set as plain data in `bus_protocols/obd2_pollset.{h,cpp}` (`OBD2PollSet::PollSet`
+with `toJson`, forgiving `fromJson`, `describe`; `covers`, `merged`, `sameBus`) instead of functions on
+`Obd2Window`, so the dashboard compares without `re/`; `Obd2Window::pollSetToJson`/`pollSetFromJson` use it (the
+`.obd` loader still needs `format`), plus `currentPollSet()`, `applyPollSet()`, `usePollSetForDashboard()` (Load,
+Start, Add, Replace; DTCs alone discover first), `stopPollingForDashboard()` and `renamePollOwner()` (Save As keeps
+the poll the dashboard's). `PollerLink` gained `usePollSet`, `stopPolling`, `showPoller`, `currentPollSet` and
+`renameOwner`; `PollerStatus::pollSet()`. `DashLayout::obd2` (also kept by Paste Layout, which reports it and lets a
+paste with only a poll set through). In `DashboardWindow`: one bar for the offer and the polling line;
+`answerPollOffer()`, `offerPollSet()`, `stopPolling()`; the "always" choice in `Dashboard/AutoPoll/<sha1 of the
+absolute path>` = sha1 of the compact `obd2` JSON without `onOpen` (the path is hashed because QSettings keys can't
+hold every path); the offer waits for the link, for Live, and (for "always") for the window to show; closing
+offers it again when the window shows. Whether the poll set's bus can send uses the dashboard's existing bus check
+(`DashSender::busProblem`), so it works before the poller window exists. Start Polling and Load into Poller in the
+Options dialog go through the bar when the poller runs. Question 7 (Read DTCs loads the dashboard's set when the
+poller is stopped) is in. Tests: `TestObd2Window::testPollSetForgiving`, `testPollSetCoversAndMerge`,
+`testPollSetForDashboard`; `TestDashboard::testPollSetInFile`, `testPollOffer`, `testPollAlwaysStart`,
+`testPollStopsWithDashboard`, `testPollSetDialog`, and the example and schema tests cover `obd2`
+(`TestDashboard` 168, `TestObd2Window` 35, `TestObd2Poller` 32, under ASan/UBSan).
+
 
 - `DashLayout::obd2`; forgiving `pollSetFromJson` (format optional through a flag, mask with or without `0x`, numbers
   or hex); `Obd2Window::mergePollSets()` / `covers()`; the offer bar (6.2, 6.3); the remembered "always" choice; the

@@ -48,6 +48,9 @@ private slots:
     void testLinkState();
     void testReadDtcsForDashboard();
     void testDtcPollingForDashboard();
+    void testPollSetForgiving();
+    void testPollSetCoversAndMerge();
+    void testPollSetForDashboard();
     void testScreenshot();
 
 signals:
@@ -937,6 +940,225 @@ void TestObd2Window::testDtcPollingForDashboard()
     said = window->setDtcPollingForDashboard(true, 5, "/cars/astra.sdash");
     QVERIFY(said.contains("listen-only"));
     QVERIFY(!window->isDtcPolling());
+    QVERIFY(!window->obd2Poller()->isRunning());
+}
+
+void TestObd2Window::testPollSetForgiving()
+{
+    using OBD2PollSet::PollSet;
+    //written by hand or by an AI: no format, numbers or hex with or without 0x, "ecu" left out, the mask as a number
+    QJsonObject json = QJsonDocument::fromJson(R"({"bus": "1", "addressing": "29-bit",
+        "items": [{"pid": 12}, {"ecu": "7e8", "pid": "0D", "intervalMs": 1000}, {"ecu": 2024, "pid": "0x05"}],
+        "dtcIntervalMs": 5000, "udsEcus": [{"name": "BCM", "request": "7E2", "reply": 2026}],
+        "udsStatusMask": 9})").object();
+    PollSet set;
+    QString error;
+    QVERIFY2(PollSet::fromJson(json, &set, &error), qPrintable(error));
+    QCOMPARE(set.bus, 1);
+    QVERIFY(set.addressing29);
+    QCOMPARE(set.items.size(), 3);
+    QCOMPARE(set.items[0].ecu, 0u); //all ECUs
+    QCOMPARE(set.items[0].pid, quint8(0x0C));
+    QCOMPARE(set.items[1].ecu, 0x7E8u);
+    QCOMPARE(set.items[1].pid, quint8(0x0D));
+    QCOMPARE(set.items[1].intervalMs, 1000);
+    QCOMPARE(set.items[2].ecu, 2024u); //0x7E8 again
+    QCOMPARE(set.udsEcus.size(), 1);
+    QCOMPARE(set.udsEcus[0].request, 0x7E2u);
+    QCOMPARE(set.udsEcus[0].reply, 0x7EAu);
+    QCOMPARE(set.udsStatusMask, 9);
+    QCOMPARE(set.describe(), QString("3 PIDs from 2 ECUs, DTCs every 5 s and UDS codes from BCM on bus 1 (29-bit)"));
+
+    //the mask as SavvyCAN writes it, and without 0x
+    json["udsStatusMask"] = "0x2F";
+    QVERIFY(PollSet::fromJson(json, &set));
+    QCOMPARE(set.udsStatusMask, 0x2F);
+    json["udsStatusMask"] = "2f";
+    QVERIFY(PollSet::fromJson(json, &set));
+    QCOMPARE(set.udsStatusMask, 0x2F);
+
+    //round trip through what SavvyCAN writes
+    PollSet again;
+    QVERIFY(PollSet::fromJson(set.toJson(), &again));
+    QVERIFY(again == set);
+    QCOMPARE(set.toJson()["items"].toArray()[0].toObject()["ecu"].toString(), QString("all"));
+
+    //what can't be read: nothing comes back changed
+    PollSet untouched = set;
+    for (const char *bad : {R"({"items": [{"pid": "0x1FF"}]})", R"({"items": [{"pid": "zz"}]})",
+                            R"({"items": [{"ecu": "0x7E8"}]})", R"({"items": [{"pid": -1}]})",
+                            R"({"udsEcus": [{"name": "BCM", "request": "0x7E2"}]})", R"({"udsStatusMask": "0x100"})"})
+    {
+        QVERIFY2(!PollSet::fromJson(QJsonDocument::fromJson(bad).object(), &untouched, &error), bad);
+        QVERIFY(!error.isEmpty());
+        QVERIFY(untouched == set);
+    }
+
+    //descriptions
+    PollSet one;
+    one.bus = 0;
+    one.items = {{0x7E8, 0x0C, 0}};
+    QCOMPARE(one.describe(), QString("1 PID from 0x7E8 on bus 0"));
+    one.items = {{0, 0x0C, 0}, {0, 0x0D, 0}};
+    one.dtcIntervalMs = 2500;
+    QCOMPARE(one.describe(), QString("2 PIDs from all ECUs and DTCs every 2.5 s on bus 0"));
+    QCOMPARE(PollSet().describe(), QString("nothing on bus 0"));
+    QVERIFY(PollSet().isEmpty());
+}
+
+void TestObd2Window::testPollSetCoversAndMerge()
+{
+    using namespace OBD2PollSet;
+    PollSet running;
+    running.bus = 1;
+    running.items = {{0x7E8, 0x0C, 0}, {0, 0x05, 1000}};
+    running.dtcIntervalMs = 5000;
+    running.udsEcus = {{"BCM", 0x7E2, 0x7EA}};
+
+    auto want = [](std::initializer_list<Item> items, int dtcMs = 0, QList<UdsEcu> uds = {}) {
+        PollSet s;
+        s.bus = 1;
+        s.items = items;
+        s.dtcIntervalMs = dtcMs;
+        s.udsEcus = uds;
+        return s;
+    };
+    QVERIFY(covers(running, want({})));
+    QVERIFY(covers(running, want({{0x7E8, 0x0C, 0}})));
+    QVERIFY(covers(running, want({{0x7E8, 0x0C, 500}})));   //asked as often as possible covers any interval
+    QVERIFY(covers(running, want({{0x7E8, 0x05, 2000}})));  //all ECUs covers one; 1 s covers 2 s
+    QVERIFY(!covers(running, want({{0x7E8, 0x05, 500}})));  //not as often
+    QVERIFY(!covers(running, want({{0x7E8, 0x05, 0}})));    //"as often as possible" needs 0
+    QVERIFY(!covers(running, want({{0, 0x0C, 0}})));        //one ECU doesn't cover all
+    QVERIFY(!covers(running, want({{0x7E8, 0x0D, 0}})));    //another PID
+    QVERIFY(covers(running, want({}, 10000)));
+    QVERIFY(!covers(running, want({}, 2000)));               //DTCs not as often
+    QVERIFY(covers(running, want({}, 0, {{"Body", 0x7E2, 0x7EA}}))); //by reply ID
+    QVERIFY(!covers(running, want({}, 0, {{"ABS", 0x7E3, 0x7EB}})));
+    PollSet otherBus = want({});
+    otherBus.bus = 0;
+    QVERIFY(!covers(running, otherBus));
+    PollSet otherAddressing = want({});
+    otherAddressing.addressing29 = true;
+    QVERIFY(!covers(running, otherAddressing));
+    QVERIFY(!sameBus(running, otherAddressing));
+
+    //merged: the union, the shorter interval wins, the shorter DTC interval, UDS ECUs joined by reply ID
+    const PollSet added = want({{0, 0x05, 200}, {0x7E8, 0x0D, 0}}, 2000, {{"BCM2", 0x7E2, 0x7EA}, {"ABS", 0x7E3, 0x7EB}});
+    PollSet both = merged(running, added);
+    QCOMPARE(both.bus, 1);
+    QCOMPARE(both.items.size(), 3);
+    QCOMPARE(both.items[0], (Item{0x7E8, 0x0C, 0}));
+    QCOMPARE(both.items[1], (Item{0, 0x05, 200}));
+    QCOMPARE(both.items[2], (Item{0x7E8, 0x0D, 0}));
+    QCOMPARE(both.dtcIntervalMs, 2000);
+    QCOMPARE(both.udsEcus.size(), 2);
+    QCOMPARE(both.udsEcus[0].name, QString("BCM")); //the running one's stays
+    QVERIFY(covers(both, running));
+    QVERIFY(covers(both, added));
+    PollSet noDtcs = running;
+    noDtcs.dtcIntervalMs = 0;
+    QCOMPARE(merged(noDtcs, added).dtcIntervalMs, 2000);
+    QCOMPARE(merged(running, want({})).dtcIntervalMs, 5000);
+}
+
+void TestObd2Window::testPollSetForDashboard()
+{
+    const QJsonObject obd2 = QJsonDocument::fromJson(R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x0C"},
+        {"ecu": "0x7E8", "pid": "0x05", "intervalMs": 1000}], "udsStatusMask": "0x08"})").object();
+
+    //Load: set, not started, not the dashboard's
+    QString said = window->usePollSetForDashboard(obd2, PollerLink::Use::Load, "/cars/astra.sdash");
+    QCOMPARE(said, QString("Loaded 2 PIDs from 0x7E8 on bus 1; not started."));
+    QVERIFY(!window->obd2Poller()->isRunning());
+    QCOMPARE(window->currentPollSet().bus, 1);
+    QCOMPARE(window->currentPollSet().items.size(), 2);
+    QCOMPARE(window->findChild<QLineEdit *>("udsMaskEdit")->text(), QString("08"));
+    QVERIFY(window->startedBy().isEmpty());
+
+    //Start: running, the dashboard's
+    said = window->usePollSetForDashboard(obd2, PollerLink::Use::Start, "/cars/astra.sdash");
+    QCOMPARE(said, QString("Polling 2 PIDs from 0x7E8 on bus 1."));
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->startedBy(), QString("/cars/astra.sdash"));
+    QCOMPARE(window->linkState().startedBy, QString("/cars/astra.sdash"));
+
+    //another file can't stop it; its own can
+    QVERIFY(window->stopPollingForDashboard("/cars/other.sdash").isEmpty());
+    QVERIFY(window->obd2Poller()->isRunning());
+    window->renamePollOwner("/cars/astra.sdash", "/cars/astra2.sdash");
+    QCOMPARE(window->startedBy(), QString("/cars/astra2.sdash"));
+    QCOMPARE(window->stopPollingForDashboard("/cars/astra2.sdash"), QString("Polling stopped."));
+    QVERIFY(!window->obd2Poller()->isRunning());
+    QVERIFY(window->startedBy().isEmpty());
+
+    //taken over by the user (a change in the poller window): the dashboard no longer stops it
+    window->usePollSetForDashboard(obd2, PollerLink::Use::Start, "/cars/astra.sdash");
+    window->setPolled(0x7E8, 0x0D, true);
+    QVERIFY(window->startedBy().isEmpty());
+    QVERIFY(window->stopPollingForDashboard("/cars/astra.sdash").isEmpty());
+    QVERIFY(window->obd2Poller()->isRunning());
+
+    //Add: joined to what runs, which the dashboard then owns
+    const QJsonObject more = QJsonDocument::fromJson(R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x05",
+        "intervalMs": 200}, {"ecu": "0x7E8", "pid": "0x0F"}], "dtcIntervalMs": 5000})").object();
+    said = window->usePollSetForDashboard(more, PollerLink::Use::Add, "/cars/more.sdash");
+    QCOMPARE(said, QString("Added to the poll: now 4 PIDs from 0x7E8 and DTCs every 5 s on bus 1."));
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->startedBy(), QString("/cars/more.sdash"));
+    OBD2PollSet::PollSet joined = window->currentPollSet();
+    QCOMPARE(joined.items.size(), 4);
+    for (const OBD2PollSet::Item &item : joined.items)
+        if (item.pid == 0x05) QCOMPARE(item.intervalMs, 200);
+    QCOMPARE(window->obd2Poller()->dtcInterval(), 5000);
+
+    //Add on another bus: refused; Replace: stops, loads, starts
+    QJsonObject bus0 = obd2;
+    bus0["bus"] = 0;
+    said = window->usePollSetForDashboard(bus0, PollerLink::Use::Add, "/cars/zero.sdash");
+    QVERIFY(said.contains("another bus"));
+    QCOMPARE(window->currentPollSet().bus, 1);
+    said = window->usePollSetForDashboard(bus0, PollerLink::Use::Replace, "/cars/zero.sdash");
+    QCOMPARE(said, QString("Polling 2 PIDs from 0x7E8 on bus 0."));
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->currentPollSet().items.size(), 2);
+    QCOMPARE(window->currentPollSet().dtcIntervalMs, 0);
+    QCOMPARE(window->startedBy(), QString("/cars/zero.sdash"));
+
+    //the dashboard's Stop: any poll
+    window->startPolling();
+    QVERIFY(window->startedBy().isEmpty());
+    QCOMPARE(window->stopPollingForDashboard(QString()), QString("Polling stopped."));
+    QVERIFY(!window->obd2Poller()->isRunning());
+
+    //DTCs alone, nothing found yet: the ECUs are found first, then it starts for the dashboard
+    now += 2000; //past the rate limit of the requests above
+    const QJsonObject dtcsOnly = QJsonDocument::fromJson(R"({"bus": 0, "dtcIntervalMs": 5000})").object();
+    said = window->usePollSetForDashboard(dtcsOnly, PollerLink::Use::Start, "/cars/dtc.sdash");
+    QCOMPARE(said, QString("Finding the ECUs on bus 0 first..."));
+    QVERIFY(!window->obd2Poller()->isRunning());
+    receive(0x7E8, "06410080000000");
+    advance(50);
+    QVERIFY(window->obd2Poller()->isRunning());
+    QCOMPARE(window->startedBy(), QString("/cars/dtc.sdash"));
+    window->stopPolling();
+
+    //a bus that isn't open: said, and the current one kept; a set that can't be read: nothing changes
+    QJsonObject bus5 = obd2;
+    bus5["bus"] = 5;
+    said = window->usePollSetForDashboard(bus5, PollerLink::Use::Load, "/cars/astra.sdash");
+    QVERIFY2(said.startsWith("Bus 5 isn't open; using bus 0."), qPrintable(said));
+    const OBD2PollSet::PollSet before = window->currentPollSet();
+    said = window->usePollSetForDashboard(QJsonDocument::fromJson(R"({"items": [{"pid": "0x1FF"}]})").object(),
+                                          PollerLink::Use::Start, "/cars/bad.sdash");
+    QVERIFY(said.contains("can't be read"));
+    QVERIFY(window->currentPollSet() == before);
+    QVERIFY(!window->obd2Poller()->isRunning());
+
+    //listen-only: loaded but not started
+    window->setListenOnlyCheck([](int) { return true; });
+    said = window->usePollSetForDashboard(obd2, PollerLink::Use::Start, "/cars/astra.sdash");
+    QVERIFY(said.contains("listen-only"));
     QVERIFY(!window->obd2Poller()->isRunning());
 }
 

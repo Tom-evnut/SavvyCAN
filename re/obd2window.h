@@ -161,6 +161,22 @@ public:
     //listed); turning it off stops a poll left with no PIDs to ask. Returns what it did, in words.
     QString setDtcPollingForDashboard(bool on, int seconds, const QString &dashboardPath);
 
+    //The poll set as plain data (bus_protocols/obd2_pollset.h): what pollSetToJson() writes, without its format and
+    //version, and what a dashboard's "obd2" object holds.
+    OBD2PollSet::PollSet currentPollSet() const;
+    //Sets the window to a poll set: bus, addressing, rate, the PIDs ticked (only those), DTC polling, UDS ECUs and
+    //mask. *note says when its bus isn't open (the current one is kept).
+    void applyPollSet(const OBD2PollSet::PollSet &set, QString *note = nullptr);
+    //For a dashboard's own poll set (its "obd2" object, read forgivingly): Load (not started), Start, Add (joined to
+    //the running poll: OBD2PollSet::merged) or Replace (stop, load, start). Start, Add and Replace make the poll the
+    //dashboard's (startedBy()). Returns what it did, in words. The poll set can only tick PIDs, set DTC polling and
+    //list UDS ECUs, so nothing outside the poller's read-only requests can be asked for.
+    QString usePollSetForDashboard(const QJsonObject &obd2, PollerLink::Use use, const QString &dashboardPath);
+    //Stops polling for a dashboard: with a path, only a poll that dashboard started and nobody has changed here
+    //since; with none (the dashboard's Stop button), any poll. Returns what it did; empty when it did nothing.
+    QString stopPollingForDashboard(const QString &dashboardPath);
+    void renamePollOwner(const QString &from, const QString &to); //the dashboard was saved under another name
+
 signals:
     void linkStateChanged();
 

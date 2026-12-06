@@ -2,6 +2,7 @@
 #include "dashwidget.h"
 #include "deriveddialog.h"
 #include "dbc/dbchandler.h"
+#include "bus_protocols/obd2_pollset.h"
 #include <QColor>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -112,7 +113,7 @@ const QHash<QString, QStringList> &typeSettings()
 }
 
 const QStringList widgetKeys = {"type", "x", "y", "w", "h", "title", "signals", "staleMs"};
-const QStringList layoutKeys = {"format", "version", "dbcFiles", "pages", "derived", "dtc", "triggers"};
+const QStringList layoutKeys = {"format", "version", "dbcFiles", "pages", "derived", "dtc", "triggers", "obd2"};
 const QStringList pageKeys = {"name", "columns", "widgets"};
 
 QString normalized(const QString &name)
@@ -471,7 +472,7 @@ bool DashLayoutImport::read(const QByteArray &text)
         }
     }
     readLayoutObject(layoutObj);
-    if (widgets == 0 && result.derived.isEmpty() && result.triggers.isEmpty())
+    if (widgets == 0 && result.derived.isEmpty() && result.triggers.isEmpty() && result.obd2.isEmpty())
     {
         error = QObject::tr("There are no widgets in it.");
         return false;
@@ -520,6 +521,7 @@ void DashLayoutImport::readLayoutObject(const QJsonObject &obj)
     if (result.pages.isEmpty()) result.pages = DashLayout::blank().pages;
 
     result.dtc = obj.value("dtc").toObject();
+    readPollSet(obj.value("obd2"));
     readTriggers(obj.value("triggers").toArray());
     QJsonObject rest = obj;
     for (const QString &key : layoutKeys) rest.remove(key);
@@ -1127,6 +1129,28 @@ void DashLayoutImport::readDerived(const QJsonArray &list)
     for (const DerivedSignal &d : result.derived) derivedNames << d.name;
     for (const DerivedSignal &k : known)
         if (!derivedNames.contains(k.name)) derivedNames << k.name;
+}
+
+void DashLayoutImport::readPollSet(const QJsonValue &value)
+{
+    if (value.isUndefined() || value.isNull()) return;
+    if (!value.isObject())
+    {
+        note(DashImportNote::Problem, QObject::tr("The OBD-II poll set (\"obd2\") isn't an object; left out."));
+        return;
+    }
+    OBD2PollSet::PollSet set;
+    QString error;
+    if (!OBD2PollSet::PollSet::fromJson(value.toObject(), &set, &error))
+    {
+        note(DashImportNote::Problem, QObject::tr("OBD-II poll set left out: %1").arg(error));
+        return;
+    }
+    result.obd2 = value.toObject();
+    if (set.isEmpty()) return;
+    //pasting never starts anything: the set is offered when the saved file is opened, or from Options
+    note(DashImportNote::Info, QObject::tr("Polls %1 with the OBD-II Poller; you'll be asked before it starts "
+                                           "(Options > OBD-II Polling...).").arg(set.describe()));
 }
 
 void DashLayoutImport::readTriggers(const QJsonArray &list)

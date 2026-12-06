@@ -85,6 +85,13 @@ DTC Settings. It only listens: the requests still come from this window. Its rig
 read the codes now, or while polling (finding the ECUs first when none have been found); this window does the
 sending, and opens behind the dashboard when a poll starts.
 
+A dashboard can keep a poll set in its file and offer it when it opens (see OBD-II Polling in the Dashboard help).
+Its **Start Polling**, **Add to Current Poll** and **Replace** load it here and start it for that dashboard; the
+status line says so. Such a poll stops when the dashboard window closes, or when another file is opened there and
+its offer is declined, but only while it's still the dashboard's: change the PIDs, the bus or the DTC settings here,
+or press Start yourself, and it's yours, and the dashboard leaves it running. A poll you started here is never
+stopped by a dashboard (except with its own Stop button).
+
 Clearing Trouble Codes
 ----------------------
 

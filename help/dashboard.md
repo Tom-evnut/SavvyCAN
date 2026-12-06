@@ -195,6 +195,41 @@ Pause
 values from the frame list.
 
 
+OBD-II Polling
+==============
+
+A car's OBD-II port only answers when asked, so a dashboard of OBD-II PIDs needs the OBD-II Poller running. A
+dashboard can bring what to poll with it: **Options > OBD-II Polling...** keeps a poll set in the dashboard file
+(the bus, 11-bit or 29-bit addressing, the PIDs and how often, reading DTCs, UDS ECUs). **From Poller** copies what
+the poller is set to now, **Import .obd...** reads a poll set saved from the poller, and **Clear** takes it out. The
+PID names come from the poller's PID table. Make the dashboard's signals with the poller's **Make DBC**.
+
+When a file with a poll set opens, a bar offers it; nothing is sent until you click:
+
+- **Start Polling** loads it into the poller and starts it. The poller window opens behind the dashboard.
+- **Load Only** loads it without starting, for you to check and start in the poller window.
+- **Not Now** leaves the poller alone; Options > OBD-II Polling... can offer it again.
+- **Always start this file's polling on this computer**: tick it before Start Polling and the poll starts by itself
+  the next time this file opens. It's remembered on this computer, not in the file, with the file's place and its
+  poll set, so a file you're given can't start polling by itself, and a changed poll set or a moved file asks again.
+  **Don't Start It Again** in the bar, or **Forget "Always Start"** in Options > OBD-II Polling..., undoes it.
+
+When the poller is already polling, the bar says so if that covers what the dashboard needs. Otherwise it offers
+**Add to Current Poll** (the poll gets the dashboard's PIDs too; where both ask for one, the shorter interval wins)
+and **Replace**, or only **Replace** when the poller runs on another bus or addressing (one poller, one bus).
+Start Polling is greyed out, with the reason, while the poll set's bus can't send (not connected, listen-only). The
+offer waits while you review a log.
+
+While the poller runs, the bar shows what it polls, with **Stop** and **Show Poller**. Closing the dashboard window
+stops a poll it started (not one you started in the poller, and not one you've changed there since); minimising
+doesn't. Opening another file keeps the poll running until you answer that file's offer: Add or Replace carries on
+without a gap; Not Now, or a file without a poll set, stops it. New and pasting a layout in place of the dashboard
+stop it too. Pasting a layout with a poll set only stores it.
+
+In the file it's the `obd2` object (see the layout format, `docs/sdash-format.md`); `"onOpen": "off"` stops the bar
+being offered. A poll set can only name PIDs, DTC reading and UDS ECUs: it can't clear codes or send anything else,
+and the poller does all the sending.
+
 Trouble Codes (DTCs)
 ====================
 
@@ -213,7 +248,9 @@ space):
   (finding the ECUs first if needed). The poller window opens behind the dashboard so you can see the poll and stop
   it there. Untick it to stop reading codes; a poll left with no PIDs to ask stops.
 
-An empty list that nothing has replied to yet has the same two as links under its text. The status line shows
+With the poller stopped, Read DTCs Now first loads the dashboard's own poll set (see OBD-II Polling), if it has
+one, so the poller asks on the right bus. An empty list that nothing has replied to yet has the same two as links
+under its text. The status line shows
 what the poller says for a few seconds (for example "No ECU answered on bus 1"). The poller does the asking, with
 the same read-only requests as always; the dashboard sends nothing. Neither is offered while reviewing a log.
 

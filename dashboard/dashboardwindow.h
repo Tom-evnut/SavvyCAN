@@ -14,7 +14,9 @@
 #include "dashsender.h"
 
 class QAction;
+class QCheckBox;
 class QLabel;
+class QPushButton;
 class QSplitter;
 class QTabWidget;
 class DashboardCanvas;
@@ -90,6 +92,27 @@ public:
     QString setDtcPolling(bool on);
     QString pollerNote() const { return pollerNoteText; }
     static constexpr int PollerNoteMs = 10000;
+
+    //The dashboard's own poll set: the file's "obd2" object (bus_protocols/obd2_pollset.h, plus "onOpen": "ask" or
+    //"off"). Opening a file with one shows a bar offering it to the OBD-II Poller (Start Polling, Load Only, or Add to
+    //Current Poll / Replace when the poller is busy); nothing starts without a click, or the user's own "always"
+    //choice for that file on this computer. Not offered in log review. The poller does the sending.
+    QJsonObject pollSet() const { return layout.obd2; }
+    void setPollSet(const QJsonObject &obd2); //what OK in Options > OBD-II Polling does; marks the dashboard changed
+    enum class PollAnswer { Start, LoadOnly, Add, Replace, NotNow };
+    void answerPollOffer(PollAnswer answer); //the bar's buttons
+    void offerPollSet(); //shows the bar again (Options > OBD-II Polling > Offer)
+    bool isPollOfferPending() const { return offerPending; }
+    bool isPollBarShown() const;
+    QString pollBarText() const;
+    QStringList pollBarButtons() const; //the bar's buttons on show, by their text
+    void stopPolling();                 //the polling line's Stop: any poll, whoever started it
+    //"Always start this file's polling on this computer": in QSettings, under a hash of the file's path, holding a
+    //hash of its poll set; never in the file. A changed poll set or a moved file asks again.
+    bool alwaysStartsPolling() const;
+    void setAlwaysStartPolling(bool on);
+    static QString pollSetHash(const QJsonObject &obd2); //onOpen left out
+    QString pollOwnerPath() const; //what the poller's startedBy holds while this dashboard owns the poll
     DashWidget *addEventLog();
     DashWidget *addWidgetOfType(const QString &type); //default size, first free space, no signal
 
@@ -165,6 +188,7 @@ public slots:
     void editTriggers();
     void acknowledgeAlerts();
     void editDtcSettings();
+    void editPollSet(); //Options > OBD-II Polling...
     void copySignalList(); //Options > Copy Signal List for AI (also in MainWindow's Dashboard menu)
     void pasteLayout();    //Options > Paste Layout...
     void updatedFrames(int numFrames); //MainWindow::framesUpdated
@@ -242,6 +266,14 @@ private:
     QString pollerNoteText; //what the poller said about the last request from here, while pollerNoteTimer runs
     QTimer pollerNoteTimer;
     QString showPollerNote(const QString &text);
+    enum class PollOffer { None, Start, Covered, AddOrReplace, Replace };
+    PollOffer pollOffer(OBD2PollSet::PollSet *set) const; //what the bar offers for the file's poll set now
+    void offerPollSetOnOpen(const QString &previousOwner);
+    void updatePollBar();
+    void releaseOrphan(); //the previous file's poll stops, unless this file took it over
+    bool offerPending = false;    //the file's poll set waits for the user's answer
+    bool autoStartedPoll = false; //started on open by the "always" choice
+    QString orphanOwner;          //the previous file, whose poll runs until this file's offer is answered
 
     QSplitter *splitter;
     QWidget *signalPanel;
@@ -252,6 +284,17 @@ private:
     QLabel *reviewLabel;
     QWidget *alertBanner;
     QLabel *alertLabel;
+    QWidget *pollBanner;
+    QLabel *pollLabel;
+    QPushButton *pollStartButton;
+    QPushButton *pollLoadButton;
+    QPushButton *pollAddButton;
+    QPushButton *pollReplaceButton;
+    QPushButton *pollNotNowButton;
+    QPushButton *pollStopButton;
+    QPushButton *pollShowButton;
+    QPushButton *pollForgetButton;
+    QCheckBox *pollAlwaysCheck;
     QAction *pauseAction;
     QAction *armAction;
     QWidget *armedBanner;

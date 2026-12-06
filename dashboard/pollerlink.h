@@ -1,9 +1,11 @@
 #ifndef POLLERLINK_H
 #define POLLERLINK_H
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <functional>
+#include "bus_protocols/obd2_pollset.h"
 
 //What the OBD-II Poller is doing, as the dashboard sees it (docs/dashboard-poller-plan.md). Plain values, so the
 //dashboard needs nothing from re/ and the poller window nothing from the dashboard: Obd2Window::linkState() fills
@@ -48,6 +50,19 @@ struct PollerStatus
     bool readsObdDtcs() const { return exists && dtcIntervalMs > 0; }
     bool readsUdsDtcs() const { return exists && !udsEcus.isEmpty(); }
 
+    //what it polls, to compare with a dashboard's poll set (OBD2PollSet::covers)
+    OBD2PollSet::PollSet pollSet() const
+    {
+        OBD2PollSet::PollSet set;
+        set.bus = bus;
+        set.addressing29 = addressing29;
+        for (const Item &item : items) set.items.append({item.ecuReplyId, item.pid, item.intervalMs});
+        set.dtcIntervalMs = dtcIntervalMs;
+        for (const UdsEcu &ecu : udsEcus) set.udsEcus.append({ecu.name, ecu.requestId, ecu.replyId});
+        set.udsStatusMask = udsStatusMask;
+        return set;
+    }
+
     bool operator==(const PollerStatus &o) const
     {
         return exists == o.exists && running == o.running && bus == o.bus && addressing29 == o.addressing29
@@ -66,6 +81,22 @@ struct PollerLink
     //"Read DTCs while polling" on or off; on starts the poll (for that .sdash) if it isn't running
     std::function<QString(bool on, int seconds, const QString &dashboardPath)> setDtcPolling;
     bool isSet() const { return bool(readDtcsNow) && bool(setDtcPolling); }
+
+    //phase 9c: the dashboard's own poll set (the .sdash "obd2" object)
+    enum class Use
+    {
+        Load,    //into the poller, not started; the poller window shows
+        Start,   //load and start, for dashboardPath
+        Add,     //join the running poll (OBD2PollSet::merged), which dashboardPath then owns
+        Replace, //stop, load and start, for dashboardPath
+    };
+    std::function<QString(const QJsonObject &obd2, Use use, const QString &dashboardPath)> usePollSet;
+    //stop polling: with a path, only a poll that dashboard started (and the user hasn't taken over); empty: any poll
+    std::function<QString(const QString &dashboardPath)> stopPolling;
+    std::function<void()> showPoller;
+    std::function<QJsonObject()> currentPollSet; //what the poller has now, as an "obd2" object (From Poller)
+    std::function<void(const QString &from, const QString &to)> renameOwner; //the dashboard was saved under a new name
+    bool hasPollSetLink() const { return bool(usePollSet) && bool(stopPolling); }
 };
 
 #endif // POLLERLINK_H

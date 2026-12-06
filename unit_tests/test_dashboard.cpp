@@ -34,6 +34,10 @@
 #include "dashboard/signalpickerdialog.h"
 #include "dashboard/dashimport.h"
 #include "dashboard/pastelayoutdialog.h"
+#include "dashboard/pollsetdialog.h"
+#include <QCheckBox>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QClipboard>
 #include <QMessageBox>
 #include <QSet>
@@ -217,6 +221,12 @@ private slots:
     void testDtcPollerLink();
     void testDtcPollerHints();
     void testDtcReadFromDashboard();
+    //phase 9c: the poll set in the file, offered on open
+    void testPollSetInFile();
+    void testPollOffer();
+    void testPollAlwaysStart();
+    void testPollStopsWithDashboard();
+    void testPollSetDialog();
 
     //phase 7b: controls that send frames
     void testControlSettings();
@@ -6041,6 +6051,474 @@ void TestDashboard::testDtcPollerHints()
     QVERIFY(!list->grab().isNull());
 }
 
+//A stand-in for the OBD-II Poller behind the link (phase 9c): what it was asked, and the status it would report,
+//passed back at once (the real one comes a moment later)
+struct FakePoller
+{
+    PollerStatus status;
+    QStringList calls;
+    DashboardWindow *window = nullptr;
+
+    void push() { if (window) window->pollerChanged(status); }
+    void apply(const OBD2PollSet::PollSet &set)
+    {
+        status.exists = true;
+        status.bus = set.bus;
+        status.addressing29 = set.addressing29;
+        status.items.clear();
+        for (const OBD2PollSet::Item &i : set.items) status.items.append({i.ecu, i.pid, i.intervalMs});
+        status.dtcIntervalMs = set.dtcIntervalMs;
+        status.udsEcus.clear();
+        for (const OBD2PollSet::UdsEcu &e : set.udsEcus) status.udsEcus.append({e.name, e.request, e.reply});
+    }
+    void userPolls(const QString &json) //started in the poller window
+    {
+        OBD2PollSet::PollSet set;
+        OBD2PollSet::PollSet::fromJson(QJsonDocument::fromJson(json.toUtf8()).object(), &set);
+        apply(set);
+        status.running = true;
+        status.startedBy.clear();
+        push();
+    }
+    PollerLink link()
+    {
+        PollerLink l;
+        l.readDtcsNow = [this]() { calls << "read"; return QString("Reading."); };
+        l.setDtcPolling = [this](bool, int, const QString &) { calls << "dtc"; return QString(); };
+        l.usePollSet = [this](const QJsonObject &obd2, PollerLink::Use use, const QString &path) {
+            static const char *names[] = {"Load", "Start", "Add", "Replace"};
+            calls << QString("%1 %2").arg(names[int(use)], QFileInfo(path).fileName());
+            OBD2PollSet::PollSet set;
+            OBD2PollSet::PollSet::fromJson(obd2, &set);
+            if (use == PollerLink::Use::Add) set = OBD2PollSet::merged(status.pollSet(), set);
+            apply(set);
+            if (use != PollerLink::Use::Load)
+            {
+                status.running = true;
+                status.startedBy = path;
+            }
+            push();
+            return QString("Polling.");
+        };
+        l.stopPolling = [this](const QString &path) {
+            calls << ("stop " + QFileInfo(path).fileName()).trimmed();
+            if (!status.running || (!path.isEmpty() && status.startedBy != path)) return QString();
+            status.running = false;
+            status.startedBy.clear();
+            push();
+            return QString("Polling stopped.");
+        };
+        l.showPoller = [this]() { calls << "show"; };
+        l.currentPollSet = [this]() { return status.pollSet().toJson(); };
+        l.renameOwner = [this](const QString &from, const QString &to) {
+            calls << "rename";
+            if (status.startedBy != from) return;
+            status.startedBy = to;
+            push();
+        };
+        return l;
+    }
+};
+
+static const char *astraPolls = R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x0C"},
+    {"ecu": "0x7E8", "pid": "0x05", "intervalMs": 1000}], "dtcIntervalMs": 5000})";
+
+static QString writePollDash(const QString &path, const QString &obd2Json)
+{
+    DashLayout layout = DashLayout::blank();
+    layout.obd2 = QJsonDocument::fromJson(obd2Json.toUtf8()).object();
+    QString error;
+    layout.save(path, &error);
+    return error;
+}
+
+void TestDashboard::testPollSetInFile()
+{
+    //the "obd2" object goes through save and open as it was, with keys this version doesn't know
+    QJsonObject obd2 = QJsonDocument::fromJson(astraPolls).object();
+    obd2["onOpen"] = "off";
+    obd2["comment"] = "the Astra's five PIDs";
+    DashLayout layout = DashLayout::blank();
+    layout.obd2 = obd2;
+    QString error;
+    const QString path = dir.filePath("polls.sdash");
+    QVERIFY(layout.save(path, &error));
+    DashLayout loaded;
+    QVERIFY(loaded.load(path, &error));
+    QCOMPARE(loaded.obd2, obd2);
+    QVERIFY(loaded.extra.isEmpty());
+    QVERIFY(!DashLayout::blank().toJson().contains("obd2")); //none: no key
+
+    //pasted: read, said, never started
+    DashLayoutImport import(dbc);
+    QVERIFY2(import.read(QString(R"({"pages": [{"name": "OBD", "widgets": []}], "obd2": %1})").arg(astraPolls).toUtf8()),
+             qPrintable(import.errorString()));
+    QCOMPARE(import.layout().obd2, QJsonDocument::fromJson(astraPolls).object());
+    bool said = false;
+    for (const DashImportNote &note : import.notes())
+        said = said || note.text.contains("Polls 2 PIDs from 0x7E8 and DTCs every 5 s on bus 1 with the OBD-II "
+                                           "Poller; you'll be asked before it starts");
+    QVERIFY(said);
+    QVERIFY(import.read(R"({"pages": [{"name": "OBD", "widgets": [{"type": "value", "signals": [{"file": "dash_test.dbc",
+        "message": "ENGINE", "signal": "RPM"}]}]}], "obd2": {"items": [{"pid": "0x1FF"}]}})"));
+    QVERIFY(import.layout().obd2.isEmpty());
+    bool problem = false;
+    for (const DashImportNote &note : import.notes())
+        problem = problem || (note.kind == DashImportNote::Problem && note.text.contains("can't be read"));
+    QVERIFY(problem);
+
+    //pasted onto a dashboard: stored (when it has none), nothing asked of the poller
+    DashboardWindow window(&frames, dbc, 1);
+    FakePoller poller;
+    poller.window = &window;
+    window.setPollerLink(poller.link());
+    QVERIFY(import.read(QString(R"({"pages": [{"name": "OBD", "widgets": []}], "obd2": %1})").arg(astraPolls).toUtf8()));
+    window.addImportedLayout(import.layout(), false);
+    QCOMPARE(window.pollSet(), QJsonDocument::fromJson(astraPolls).object());
+    QVERIFY(window.isDirty());
+    QVERIFY(poller.calls.isEmpty());
+    QVERIFY(!window.isPollOfferPending());
+
+    //a poll set that can't be read: said in the status line
+    window.setPollSet(QJsonDocument::fromJson(R"({"items": [{"pid": "0x1FF"}]})").object());
+    QVERIFY(window.statusText().contains("The OBD-II poll set isn't used: A PID in the poll set can't be read"));
+    poller.window = nullptr;
+}
+
+void TestDashboard::testPollOffer()
+{
+    const QString path = dir.filePath("astra.sdash");
+    QCOMPARE(writePollDash(path, astraPolls), QString());
+    FakePoller poller;
+    int sends = 0; //the dashboard never sends for polling
+    auto window = std::make_unique<DashboardWindow>(&frames, dbc, 2);
+    poller.window = window.get();
+    window->setSendCallback([&](const CommFrame &, QString *) { sends++; return true; });
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+    QString error;
+    QVERIFY(window->openFile(path, &error));
+
+    //no poller link: no bar, the offer waits
+    QVERIFY(window->isPollOfferPending());
+    QVERIFY(!window->isPollBarShown());
+    window->setPollerLink(poller.link());
+    QVERIFY(window->isPollBarShown());
+    QCOMPARE(window->pollBarText(), QString("This dashboard polls 2 PIDs from 0x7E8 and DTCs every 5 s on bus 1 with "
+                                            "the OBD-II Poller."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Start Polling", "Load Only", "Not Now"}));
+    auto *always = window->findChild<QCheckBox *>("pollAlways");
+    QVERIFY(always && !always->isHidden());
+    QVERIFY(poller.calls.isEmpty()); //nothing without a click
+
+    //Not Now: nothing; the bar goes
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    QVERIFY(!window->isPollBarShown());
+    QVERIFY(poller.calls.isEmpty());
+
+    //Load Only: into the poller, not started
+    window->offerPollSet();
+    QVERIFY(window->isPollBarShown());
+    window->answerPollOffer(DashboardWindow::PollAnswer::LoadOnly);
+    QCOMPARE(poller.calls, QStringList{"Load astra.sdash"});
+    QVERIFY(!window->isPollBarShown());
+
+    //Start: started for this file; the polling line with Stop and Show Poller
+    window->offerPollSet();
+    window->findChild<QPushButton *>("pollStart")->click();
+    QCOMPARE(poller.calls.last(), QString("Start astra.sdash"));
+    QCOMPARE(poller.status.startedBy, QFileInfo(path).absoluteFilePath());
+    QCOMPARE(window->pollBarText(), QString("Polling for this dashboard: 2 PIDs from 0x7E8 and DTCs every 5 s on bus 1."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Stop", "Show Poller"}));
+    QVERIFY(window->statusText().contains("OBD-II Poller: Polling."));
+    window->findChild<QPushButton *>("pollShow")->click();
+    QCOMPARE(poller.calls.last(), QString("show"));
+    window->findChild<QPushButton *>("pollStop")->click();
+    QCOMPARE(poller.calls.last(), QString("stop")); //any poll
+    QVERIFY(!poller.status.running);
+    QVERIFY(!window->isPollBarShown());
+
+    //log review: the offer waits, and can't be answered; Live brings it back
+    frames.clear();
+    frames << engine(40, 0, 10);
+    window->offerPollSet();
+    window->reviewAt(0.0);
+    QVERIFY(!window->isPollBarShown());
+    poller.calls.clear();
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QVERIFY(poller.calls.isEmpty());
+    QVERIFY(window->pollerNote().contains("log review"));
+    window->endReview();
+    QVERIFY(window->isPollBarShown());
+
+    //the poll set's bus can't send: Start waits, with the reason; Load Only can still be used
+    window->setBusCheck([](int bus) { return bus == 1 ? QString("Bus 1 is listen-only.") : QString(); });
+    window->connectionsChanged();
+    QVERIFY(window->pollBarText().endsWith("Can't start: Bus 1 is listen-only."));
+    QVERIFY(!window->findChild<QPushButton *>("pollStart")->isEnabled());
+    QVERIFY(window->findChild<QPushButton *>("pollLoad")->isEnabled());
+    window->setBusCheck([](int) { return QString(); });
+    window->connectionsChanged();
+    QVERIFY(window->findChild<QPushButton *>("pollStart")->isEnabled());
+
+    //the user polls already: covered, partly covered, another bus
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    poller.calls.clear();
+    poller.userPolls(R"({"bus": 1, "items": [{"ecu": "all", "pid": "0x0C"}, {"ecu": "0x7E8", "pid": "0x05"},
+                        {"ecu": "0x7E8", "pid": "0x0D"}], "dtcIntervalMs": 2000})");
+    QCOMPARE(window->pollBarText(), QString("The OBD-II Poller is polling 3 PIDs from 2 ECUs and DTCs every 2 s on bus 1."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Stop", "Show Poller"}));
+    window->offerPollSet();
+    QVERIFY(!window->isPollOfferPending()); //nothing to ask
+    QCOMPARE(window->pollerNote(), QString("Already polling what this dashboard needs."));
+    QVERIFY(poller.calls.isEmpty()); //the user's poll stays theirs
+
+    poller.userPolls(R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x0D"}]})");
+    window->offerPollSet();
+    QCOMPARE(window->pollBarText(), QString("The OBD-II Poller is polling 1 PID from 0x7E8 on bus 1. This dashboard also "
+                                            "needs 2 PIDs from 0x7E8 and DTCs every 5 s on bus 1."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Add to Current Poll", "Replace", "Not Now"}));
+    QVERIFY(always->isHidden());
+    window->findChild<QPushButton *>("pollAdd")->click();
+    QCOMPARE(poller.calls, QStringList{"Add astra.sdash"});
+    QCOMPARE(poller.status.items.size(), 3);
+    QCOMPARE(poller.status.startedBy, QFileInfo(path).absoluteFilePath()); //Add takes the poll over
+
+    poller.userPolls(R"({"bus": 0, "items": [{"ecu": "0x7E8", "pid": "0x0C"}]})");
+    window->offerPollSet();
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Replace", "Not Now"}));
+    QVERIFY(window->pollBarText().contains("one poller, one bus"));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Replace);
+    QCOMPARE(poller.calls.last(), QString("Replace astra.sdash"));
+    QCOMPARE(poller.status.bus, 1);
+
+    //Read DTCs with the poller stopped: the dashboard's poll set is loaded first (bus, addressing, UDS ECUs)
+    window->stopPolling();
+    poller.calls.clear();
+    window->readDtcsNow();
+    QCOMPARE(poller.calls, (QStringList{"Load astra.sdash", "read"}));
+
+    QCOMPARE(sends, 0);
+    poller.window = nullptr;
+}
+
+void TestDashboard::testPollAlwaysStart()
+{
+    const QString path = dir.filePath("always.sdash");
+    QCOMPARE(writePollDash(path, astraPolls), QString());
+    FakePoller poller;
+    auto open = [&](const QString &file) {
+        auto w = std::make_unique<DashboardWindow>(&frames, dbc, 2);
+        poller.window = w.get();
+        w->setPollerLink(poller.link());
+        QString error;
+        if (!w->openFile(file, &error)) qWarning() << error;
+        w->show();
+        return w;
+    };
+
+    //ticked with Start: remembered for this file and this poll set, on this computer only
+    auto window = open(path);
+    QVERIFY(window->isPollBarShown());
+    QVERIFY(!window->alwaysStartsPolling());
+    window->findChild<QCheckBox *>("pollAlways")->setChecked(true);
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QVERIFY(window->alwaysStartsPolling());
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("lways")); //not in the file
+    }
+    DashLayout saved;
+    QString error;
+    QVERIFY(saved.load(path, &error));
+    QCOMPARE(saved.obd2, QJsonDocument::fromJson(astraPolls).object());
+
+    //closing stops the poll it started, and offers it again when the window shows
+    poller.calls.clear();
+    window->hide();
+    QCOMPARE(poller.calls, QStringList{"stop always.sdash"});
+    QVERIFY(!poller.status.running);
+    QVERIFY(window->isPollOfferPending());
+    poller.window = nullptr;
+    window.reset();
+
+    //next time: started on open, and said so
+    poller.calls.clear();
+    window = open(path);
+    QCOMPARE(poller.calls, QStringList{"Start always.sdash"});
+    QCOMPARE(window->pollBarText(), QString("Polling started (this file's choice): 2 PIDs from 0x7E8 and DTCs every 5 s "
+                                            "on bus 1."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Stop", "Don't Start It Again", "Show Poller"}));
+    window->findChild<QPushButton *>("pollForget")->click();
+    QVERIFY(!window->alwaysStartsPolling());
+    QCOMPARE(window->pollBarText(), QString("Polling for this dashboard: 2 PIDs from 0x7E8 and DTCs every 5 s on bus 1."));
+    window->setAlwaysStartPolling(true);
+    window->stopPolling();
+    poller.window = nullptr;
+    window.reset();
+
+    //a changed poll set asks again
+    QCOMPARE(writePollDash(path, R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x0D"}]})"), QString());
+    poller.calls.clear();
+    window = open(path);
+    QVERIFY(poller.calls.isEmpty());
+    QVERIFY(window->isPollBarShown());
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Start Polling", "Load Only", "Not Now"}));
+    window->findChild<QCheckBox *>("pollAlways")->setChecked(true);
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    window->stopPolling();
+    poller.window = nullptr;
+    window.reset();
+
+    //...and so does the file moved; "onOpen": "off" never offers; in log review it waits
+    const QString moved = dir.filePath("moved.sdash");
+    QFile::remove(moved);
+    QVERIFY(QFile::copy(path, moved));
+    poller.calls.clear();
+    window = open(moved);
+    QVERIFY(poller.calls.isEmpty());
+    QVERIFY(window->isPollOfferPending());
+    poller.window = nullptr;
+    window.reset();
+    QCOMPARE(writePollDash(moved, R"({"bus": 1, "items": [{"pid": "0x0C"}], "onOpen": "off"})"), QString());
+    window = open(moved);
+    QVERIFY(!window->isPollOfferPending());
+    QVERIFY(!window->isPollBarShown());
+    poller.window = nullptr;
+    window.reset();
+    QCOMPARE(poller.calls, QStringList{});
+}
+
+void TestDashboard::testPollStopsWithDashboard()
+{
+    const QString a = dir.filePath("a.sdash"), b = dir.filePath("b.sdash"), plain = dir.filePath("plain.sdash");
+    QCOMPARE(writePollDash(a, astraPolls), QString());
+    QCOMPARE(writePollDash(b, R"({"bus": 1, "items": [{"ecu": "0x7E8", "pid": "0x0F"}]})"), QString());
+    DashLayout none = DashLayout::blank();
+    QString error;
+    QVERIFY(none.save(plain, &error));
+    FakePoller poller;
+    auto window = std::make_unique<DashboardWindow>(&frames, dbc, 2);
+    poller.window = window.get();
+    window->setPollerLink(poller.link());
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+
+    //a poll the user started is never stopped by closing the dashboard
+    QVERIFY(window->openFile(a, &error));
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    poller.userPolls(astraPolls);
+    window->hide();
+    QVERIFY(poller.status.running);
+    QVERIFY(!window->isPollOfferPending());
+    window->show();
+
+    //one it started is, unless the user took it over in the poller since
+    window->stopPolling();
+    window->offerPollSet();
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    poller.status.startedBy.clear(); //changed in the poller window
+    poller.push();
+    window->hide();
+    QVERIFY(poller.status.running);
+    window->show();
+    window->stopPolling();
+
+    //minimising doesn't count
+    window->offerPollSet();
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    window->showMinimized();
+    QCoreApplication::processEvents();
+    QVERIFY(poller.status.running);
+    window->showNormal();
+    QCoreApplication::processEvents();
+
+    //another file opened: the poll carries on until its offer is answered; Replace takes it over without a gap
+    poller.calls.clear();
+    QVERIFY(window->openFile(b, &error));
+    QVERIFY(poller.status.running);
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Add to Current Poll", "Replace", "Not Now"}));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Replace);
+    QCOMPARE(poller.calls, QStringList{"Replace b.sdash"});
+    QCOMPARE(poller.status.startedBy, QFileInfo(b).absoluteFilePath());
+
+    //declined: the previous file's poll stops
+    poller.calls.clear();
+    QVERIFY(window->openFile(a, &error));
+    QVERIFY(poller.status.running);
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    QCOMPARE(poller.calls, QStringList{"stop b.sdash"});
+    QVERIFY(!poller.status.running);
+
+    //a file with none: stops at once; so do New and pasting in place of the dashboard
+    window->offerPollSet();
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QVERIFY(window->openFile(plain, &error));
+    QVERIFY(!poller.status.running);
+    QVERIFY(window->openFile(a, &error));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    window->newDashboard();
+    QVERIFY(!poller.status.running);
+    QVERIFY(window->openFile(a, &error));
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    window->addImportedLayout(DashLayout::blank(), true);
+    QVERIFY(!poller.status.running);
+
+    //saved under another name: still its own, so closing still stops it
+    window->setPollSet(QJsonDocument::fromJson(astraPolls).object());
+    window->offerPollSet();
+    window->answerPollOffer(DashboardWindow::PollAnswer::Start);
+    QCOMPARE(poller.status.startedBy, QString("(unsaved dashboard)"));
+    const QString named = dir.filePath("named.sdash");
+    QVERIFY(window->saveFile(named, &error));
+    QCOMPARE(poller.status.startedBy, QFileInfo(named).absoluteFilePath());
+    window->hide();
+    QVERIFY(!poller.status.running);
+    poller.window = nullptr;
+}
+
+void TestDashboard::testPollSetDialog()
+{
+    QJsonObject obd2 = QJsonDocument::fromJson(astraPolls).object();
+    obd2["comment"] = "kept";
+    obd2["onOpen"] = "off";
+    PollSetDialog dialog(obd2);
+    QJsonObject out;
+    QString error;
+    QVERIFY(dialog.readForm(&out, &error));
+    QCOMPARE(out["comment"].toString(), QString("kept"));
+    QCOMPARE(out["onOpen"].toString(), QString("off"));
+    OBD2PollSet::PollSet set, expected;
+    QVERIFY(OBD2PollSet::PollSet::fromJson(out, &set));
+    QVERIFY(OBD2PollSet::PollSet::fromJson(obd2, &expected));
+    QVERIFY(set == expected);
+
+    auto *table = dialog.findChild<QTableWidget *>("itemTable");
+    QVERIFY(table);
+    QCOMPARE(table->rowCount(), 2);
+    QCOMPARE(table->item(0, 2)->text(), QString("Engine speed")); //from the PID table
+    table->item(1, 1)->setText("zz");
+    QVERIFY(!dialog.readForm(&out, &error));
+    QVERIFY(error.contains("can't be read"));
+    table->item(1, 1)->setText("0D");
+    QVERIFY(dialog.readForm(&out, &error));
+    QCOMPARE(out["items"].toArray()[1].toObject()["pid"].toString(), QString("0x0D"));
+
+    //From Poller copies what it has; nothing polled: the key goes
+    OBD2PollSet::PollSet running;
+    running.bus = 0;
+    running.items = {{0, 0x0C, 0}};
+    dialog.setFromPoller([running]() { return running.toJson(); });
+    dialog.showPollSet(running);
+    QVERIFY(dialog.readForm(&out, &error));
+    QCOMPARE(out["items"].toArray().size(), 1);
+    QCOMPARE(out["bus"].toInt(), 0);
+    dialog.showPollSet(OBD2PollSet::PollSet());
+    QVERIFY(dialog.readForm(&out, &error));
+    QVERIFY(out.isEmpty());
+}
+
 static QAction *menuAction(QMenu &menu, const QString &startsWith)
 {
     for (QAction *a : menu.actions())
@@ -7536,7 +8014,8 @@ static QString loadAiDbc(DBCHandler *dbc, QTemporaryDir &dir, int bus = -1)
     return loaded->getFilename();
 }
 
-static const QStringList sdashExamples = {"ev-battery.sdash", "engine.sdash", "reverse-engineering.sdash", "bench-controls.sdash"};
+static const QStringList sdashExamples = {"ev-battery.sdash", "engine.sdash", "reverse-engineering.sdash", "bench-controls.sdash",
+                                           "obd2-poll.sdash"};
 
 static QString notesText(const DashLayoutImport &import)
 {
@@ -7589,6 +8068,9 @@ void TestDashboard::testSdashExamples()
         QCOMPARE(import.layout().pages.size(), layout.pages.size());
         QCOMPARE(import.layout().derived.size(), layout.derived.size());
         QCOMPARE(import.layout().triggers.size(), layout.triggers.size());
+        QCOMPARE(import.layout().obd2, layout.obd2);
+        OBD2PollSet::PollSet pollSet;
+        QVERIFY2(OBD2PollSet::PollSet::fromJson(layout.obd2, &pollSet, &error), qPrintable(name + ": " + error));
         for (int p = 0; p < layout.pages.size(); p++)
             for (int i = 0; i < layout.pages[p].widgets.size(); i++)
                 QCOMPARE(import.layout().pages[p].widgets[i].toJson(), layout.pages[p].widgets[i].toJson());
@@ -7634,12 +8116,22 @@ void TestDashboard::testSdashSchema()
     }
     for (const QString &type : DashWidget::types()) QVERIFY2(blocks.contains(type), qPrintable("schema has no settings for " + type));
 
+    //the OBD-II poll set: every key the poller reads
+    QCOMPARE(schema.value("properties").toObject().value("obd2").toObject().value("$ref").toString(), QString("#/$defs/obd2"));
+    QStringList pollKeys = defs.value("obd2").toObject().value("properties").toObject().keys();
+    pollKeys.sort();
+    QStringList writtenKeys = OBD2PollSet::PollSet().toJson().keys();
+    writtenKeys << "maxRequestRate" << "udsEcus" << "onOpen";
+    writtenKeys.sort();
+    QCOMPARE(pollKeys, writtenKeys);
+
     //and the spec has a section for each type
     QFile spec(QFINDTESTDATA("../docs/sdash-format.md"));
     QVERIFY(spec.open(QIODevice::ReadOnly));
     const QString text = QString::fromUtf8(spec.readAll());
     for (const QString &type : DashWidget::types())
         QVERIFY2(text.contains("### `" + type + "`"), qPrintable("docs/sdash-format.md has no section for " + type));
+    QVERIFY(text.contains("## OBD-II polling"));
 }
 
 void TestDashboard::testSignalListText()
