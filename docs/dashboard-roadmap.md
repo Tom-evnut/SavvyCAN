@@ -31,6 +31,7 @@ playback graph fix.
 | 6c: label, sparkline, several needles, compass | Merged: #35 → `1531618` (2026-12-05). 125/125 under ASan/UBSan; Fork Build CI passed (Linux, Windows, unit tests). Not yet tried with a live bus |
 | 7: controls that send frames | Decided 2026-12-06 (question 10): build it as 7a (DBC signal encoder), 7b (arming, sender, buttons and toggles) and 7c (sliders, number boxes, keep-alive), CAN and CAN FD. 7a merged: #39 → `a9d26b1` (2026-12-06), `TestDbcEncode` 17, with two decoder fixes and a loader fix; Fork Build CI passed. 7b merged: #40 → `f263cbf` (2026-12-06), `TestDashboard` 140; Fork Build CI passed. 7c merged: #41 → `de68944` (2026-12-06), `TestDashboard` 147; Fork Build CI passed. Keep-alive rolling counter on `keepalive-counter`. Not yet tried on a bus |
 | 8: layouts written by AI (format spec and schema, Copy Signal List for AI, Paste Layout) | Built on `dashboard-ai-layouts` (2026-12-06, from `0c1ba44`): `TestDashboard` 156 under ASan/UBSan. Not yet tried with a real chat's output |
+| 9: the dashboard brings its OBD-II polling with it (poll set in the `.sdash`, live UDS reply IDs, Read DTCs from the DTC list, hints) | Planned 2026-12-06 in `docs/dashboard-poller-plan.md`, after the Astra J test; waiting on its open questions (its section 10). Nothing built |
 
 ---
 
@@ -910,6 +911,30 @@ Possible later step: an MCP server, so an AI client could read the signal list a
 running SavvyCAN without copy and paste. Not built: it needs a server running beside SavvyCAN and only helps clients
 that speak MCP; the spec, schema and import above are what it would use.
 
+### Phase 9: the dashboard brings its OBD-II polling with it (planned)
+
+Asked for on 2026-12-06 after the Astra J test: the dashboard's DTC list stayed empty until DTC reading was started by
+hand in the OBD-II Poller, and UDS reply IDs had to be typed in the poller and again in DTC Settings. The full plan
+is in [`docs/dashboard-poller-plan.md`](dashboard-poller-plan.md). In short:
+
+- **9a, the link** (`dashboard-poller-link`): `Obd2Window` reports its state to the dashboard through MainWindow; the
+  poller's UDS ECU reply IDs are read by the DTC list at run time, on the poller's bus, not saved, and shown in DTC
+  Settings; hints when a DTC list's source filter hides what the poller reads.
+- **9b, Read DTCs from the dashboard** (`dashboard-read-dtcs`): in the DTC list's right-click menu (also on empty
+  space) and its empty state; the poller sends, discovering first if it has to, as Clear Codes already works.
+- **9c, the poll set in the file** (`dashboard-poll-set`): a new top-level `obd2` key in the `.obd` shape; on Open a
+  bar offers Start Polling, Load Only or Not Now, with "always start this file's polling on this computer" kept in
+  the user's settings (never in the file); Add to Current Poll or Replace when the poller already runs; closing the
+  dashboard stops a poll it started; Options > OBD-II Polling....
+- **9d, hints and the poll set from the layout** (`dashboard-poll-hints`): `PID_xx_` signals of the poller's OBD DBC
+  map back to (bus, ECU, PID); "not polled" tags and Poll Them; "nothing is asking for codes".
+- **9e, AI** (`dashboard-poll-ai`): Copy Signal List for AI mentions `obd2`; Paste Layout reads it forgivingly and
+  never starts polling. **9f** (optional): Make OBD DBC from the dashboard.
+
+Safety: the dashboard still sends nothing; the poller's allowlist (Mode 01/03/07/09/0A, UDS 19 02) is unchanged;
+clearing stays a confirmed action in the poller; triggers never start polling. Starting a poll counts as sending, so
+it needs a click or the user's own remembered choice for that file and poll set.
+
 
 ---
 
@@ -969,6 +994,8 @@ For phases 6 and 7:
     (on/off, target values, keep-alive, momentary), safety as planned, CAN and CAN FD. See phase 7 in section 5.
 11. ~~Order within phase 6?~~ Settled: 6a, 6b, then 6c, all merged.
 
+For phase 9: twelve questions, each with a recommended answer, in `docs/dashboard-poller-plan.md` section 10.
+
 ---
 
 ## 9. Next steps
@@ -985,7 +1012,9 @@ In order:
 4. **Phase 7 (decided):** 7a, 7b and 7c merged: phase 7 is done. Then try them on the CAN FD bench (section 7).
 5. **Phase 8 (built):** ask an AI or two for layouts from a real DBC's signal list and paste them; anything the
    import should forgive and doesn't becomes a fix. An MCP server stays a possible later step (phase 8).
-6. **Tidy up:** delete the merged branches of phases 1 to 6 (`dashboard-phase1` to `dashboard-phase6c-polish`,
+6. **Phase 9 (planned):** answer the questions in `docs/dashboard-poller-plan.md` section 10, then build 9a and 9b
+   first (they fix the two things the Astra J test found awkward), then 9c to 9e.
+7. **Tidy up:** delete the merged branches of phases 1 to 6 (`dashboard-phase1` to `dashboard-phase6c-polish`,
    `obd2-dtc-polling`, `obd2-uds-dtcs`, `obd2-dtc-clear`; GitHub and local) and their worktrees.
 
 Follow-ups left out on purpose, each small enough for its own PR if wanted:
