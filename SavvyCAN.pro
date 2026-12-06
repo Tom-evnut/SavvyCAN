@@ -128,6 +128,8 @@ SOURCES += main.cpp\
     dashboard/dashwidget.cpp \
     dashboard/dashwidgetdialog.cpp \
     dashboard/deriveddialog.cpp \
+    dashboard/dashimport.cpp \
+    dashboard/pastelayoutdialog.cpp \
     dashboard/signalhub.cpp \
     dashboard/signalpickerdialog.cpp \
     dashboard/signalref.cpp \
@@ -276,6 +278,8 @@ HEADERS  += mainwindow.h \
     dashboard/dashwidget.h \
     dashboard/dashwidgetdialog.h \
     dashboard/deriveddialog.h \
+    dashboard/dashimport.h \
+    dashboard/pastelayoutdialog.h \
     dashboard/signalhub.h \
     dashboard/signalpickerdialog.h \
     dashboard/signalref.h \
