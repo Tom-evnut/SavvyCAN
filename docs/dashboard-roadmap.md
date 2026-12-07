@@ -1047,8 +1047,10 @@ Found in passing, not part of the dashboard: `DBCSignalHandler::removeSignal` an
 called `free()` on objects made with `new` (`dbc/dbchandler.cpp`). Fixed in `dbc-handler-delete-fix` (#42).
 
 Found in the first car test (2026-12-06), outside SavvyCAN's dashboard:
-- **The GVRET driver** stamps sent frames from the computer's clock against a time basis set on connecting
-  (`timeBasis` in `connections/gvretserial.cpp`). After the adapter's clock jumps, sent and received frames are
-  minutes apart. It could notice the jump and set the time basis again.
-- **The T-2CAN-FD firmware** (ESP32RET `t2canfd-board`) gives garbled frames with random IDs and timestamps on an
-  unwired bus, and its clock jumped 1,754 s ahead once.
+- **The GVRET driver** put received frames on the computer's clock with a time basis set once on connecting, so
+  after the adapter's time jumped, sent and received frames were minutes apart. Fixed in `gvret-timestamps` (#50):
+  `GvretClock` handles the 32-bit wrap, garbled timestamps and jumps. `gvret-sync-guard` (#57) then ignores time
+  sync replies SavvyCAN didn't ask for, the likely cause of the jumps.
+- **The T-2CAN-FD firmware** (ESP32RET `t2canfd-board`) gave garbled frames with random IDs and timestamps on an
+  unwired bus. Most likely the board ran firmware from before ESP32RET `ce040c2`, which dropped USB output that
+  `Serial.write()` didn't take and cut frames. To check on the next car test, after reflashing.
