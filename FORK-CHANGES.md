@@ -47,6 +47,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` (#51), merged as `e4603ad` (#55) | not offered yet |
 | Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` (#53), merged as `e4603ad` (#55) | not offered yet |
 | Signal dashboard, phase 9f: Make DBC from the dashboard: when its OBD-II signals name a DBC file that isn't loaded, the bar offers Make DBC..., which has the OBD-II Poller write it for the ECUs the signals name and load it (writes a file, sends nothing) | `dashboard-make-obd-dbc` (#54), merged as `e4603ad` (#55) | not offered yet |
+| Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -184,6 +185,32 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-07: Dashboard time scrubber (`dashboard-time-scrubber`)
+
+Asked for after the first car test: a way to drag back through a capture by time while it carries on, with a
+**Live** button to follow the newest frame again. Log review (phase 4) could already show a moment, but only from a
+click, and the next frame to come in ended it.
+- **The scrubber** (`dashboard/timescrubber.*`): a strip along the bottom of the dashboard, with a slider, a second
+  back and forward, the moment on show, and Live. Shown unless **Options > Time Scrubber** turns it off
+  (`Dashboard/TimeScrubber`, on this computer).
+- **The steady timeline** (`dashboard/frametimeline.*`): each frame in the list gets a position that only moves
+  forward with the dashboard's `FrameClock`. Strays, clock jumps, the log playing again, and gaps over 5 s add
+  nothing. It keeps up as frames come in. When the list is full and the oldest roll off, it drops them from its
+  front: frames added live carry capture numbers one apart, which say how many went. Anything else rebuilds it.
+  8 bytes a frame; it indexes 1.4 million frames in about 16 ms.
+- **Review by frame:** `SignalHub::reviewFramesTo(frames, end)` reviews after the first `end` frames, and
+  `reviewFrames(frames, atUs)` uses it. The scrubber picks frames by position, so a clock jump in the log doesn't
+  send it to the wrong place.
+- **A review holds:** new frames, and pausing and unpausing, no longer end it. Only Live, or clearing or replacing
+  the list, does; a graph click works the same way. As the oldest frames roll off, the moment stays on its frame
+  until that frame goes too.
+- **Dragging:** a review replays the list up to the moment, which takes 50 to 90 ms on 1.4 million frames (Release
+  build). So the first move shows at once, the rest at most every 100 ms (`ScrubMs`), and the last where the handle
+  is let go.
+- **Checked:** `TestDashboard` (2 new tests, `testWindowReview` changed for the holding review) under AddressSanitizer
+  and UBSan in the `savvycan-test:qt6.10` image, all unit tests, and the Release app build. Not yet tried in the
+  running app.
 
 ### 2026-12-07: GVRET ignores time sync replies it didn't ask for (`gvret-sync-guard`)
 
