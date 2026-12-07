@@ -37,6 +37,7 @@ private slots:
     void testMakeDbc();
     void testMakeDbcAfterDiscovery();
     void testMakeDbcFails();
+    void testMakeDbcForEcus();
     void testPolledSignals();
     void testGraphPolledPids();
     void testClockWarning();
@@ -437,6 +438,37 @@ void TestObd2Window::testMakeDbcFails()
 
     QVERIFY(!window->makeDbc(dir.filePath("no/such/folder/obd2.dbc"), &error));
     QVERIFY(!error.isEmpty());
+}
+
+void TestObd2Window::testMakeDbcForEcus()
+{
+    //a dashboard's missing OBD DBC: the ECUs and bus it names, not the poller's
+    QString loadedPath;
+    int loadedBus = -1;
+    QList<quint32> loadedEcus;
+    window->setDbcLoader([&](const QString &path, int bus, const QList<quint32> &ecus, QString *) {
+        loadedPath = path;
+        loadedBus = bus;
+        loadedEcus = ecus;
+        return true;
+    });
+    QTemporaryDir dir;
+    const QString path = dir.filePath("OBD2_bus2.dbc");
+    QString error;
+    QVERIFY2(window->makeDbc(path, 2, {0x7E9}, &error), qPrintable(error));
+    QCOMPARE(loadedPath, path);
+    QCOMPARE(loadedBus, 2);
+    QCOMPARE(loadedEcus, QList<quint32>{0x7E9});
+    QVERIFY(window->statusText().contains("attached to bus 2"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(file.readAll());
+    QVERIFY(text.contains("BO_ 2025 OBD2_ECU_7E9: 8"));
+    QVERIFY(!text.contains("OBD2_ECU_7E8"));
+
+    QVERIFY(!window->makeDbc(dir.filePath("none.dbc"), 0, {}, &error));
+    QCOMPARE(error, QString("No ECUs to write the DBC for."));
+    QVERIFY(!QFile::exists(dir.filePath("none.dbc")));
 }
 
 void TestObd2Window::testPolledSignals()

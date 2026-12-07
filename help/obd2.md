@@ -142,6 +142,9 @@ show them once a DBC file describes them:
 The DBC file is a normal file: keep it, load it in the DBC File Manager later to decode a saved log again, or share
 it. It stays attached for this session; to have it loaded every time, add it in the DBC File Manager.
 
+A dashboard whose OBD-II signals name a DBC file that isn't loaded offers **Make DBC...** in its bar: the same DBC,
+for the ECUs its signals name, under the file name they give.
+
 If a DBC file of the same name is already loaded and has every ECU, Make DBC... just attaches it to the bus again.
 If it lacks one of the ECUs now found, remove it in the DBC File Manager first (closing graphs that use it), or save
 the new DBC under another name.

@@ -2,6 +2,7 @@
 #include "dbc/dbchandler.h"
 
 #include <QCoreApplication>
+#include <algorithm>
 #include <QMap>
 #include <QRegularExpression>
 
@@ -140,6 +141,38 @@ QJsonObject joined(const QJsonObject &own, const QJsonObject &pasted, QString *n
     }
     if (note) *note = tr("Add as pages: the pasted OBD-II poll set joins the dashboard's: %1.").arg(both.describe());
     return mergedInto(own, ownSet, pastedSet);
+}
+
+QList<MissingDbc> missingDbcs(const DashLayout &layout, const DBCHandler *handler)
+{
+    QList<SignalRef> refs = layout.allSignals();
+    for (const DerivedSignal &d : layout.derived)
+        for (const DerivedInput &input : d.inputs) refs.append(input.ref);
+    for (const DashTrigger &t : layout.triggers)
+        for (const DerivedInput &input : t.inputs) refs.append(input.ref);
+
+    QList<MissingDbc> out;
+    for (const SignalRef &ref : refs)
+    {
+        if (ref.derived || ref.file.isEmpty()) continue;
+        const QRegularExpressionMatch message = messagePattern().match(ref.message);
+        if (!message.hasMatch()) continue;
+        if (handler && const_cast<DBCHandler *>(handler)->getFileByName(ref.file)) continue;
+        MissingDbc *entry = nullptr;
+        for (MissingDbc &m : out)
+            if (m.file.compare(ref.file, Qt::CaseInsensitive) == 0) entry = &m;
+        if (!entry)
+        {
+            out.append(MissingDbc());
+            entry = &out.last();
+            entry->file = ref.file;
+        }
+        if (entry->bus < 0 && ref.bus >= 0) entry->bus = ref.bus;
+        const quint32 ecu = message.captured(1).toUInt(nullptr, 16);
+        if (!entry->ecus.contains(ecu)) entry->ecus.append(ecu);
+    }
+    for (MissingDbc &m : out) std::sort(m.ecus.begin(), m.ecus.end());
+    return out;
 }
 
 QString pidText(const Pid &pid)

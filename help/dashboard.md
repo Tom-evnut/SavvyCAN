@@ -243,8 +243,11 @@ so it helps when they aren't being polled (live only, not while reviewing a log 
   the UDS ECUs and status mask already there).
 - A DTC list with nothing to show says "Nothing is asking for trouble codes: the OBD-II Poller isn't reading DTCs"
   when the poller isn't reading them, and the Triggers dialog says the same under a DTC trigger.
-- A signal whose `OBD2_ECU_` message isn't in a loaded DBC shows "not found", and its tooltip says that Make DBC... in
-  the OBD-II Poller writes it.
+- A signal whose `OBD2_ECU_` message is in a DBC file that isn't loaded shows "not found", and the bar says which file
+  is missing, with **Make DBC...** (this one is offered while reviewing a log too). Make DBC... asks where to save
+  it (named as the signals name it, so keep that name), writes it with the OBD-II Poller's Make DBC for the ECUs the
+  signals name, and loads it on the bus a signal names, else the poll set's bus, else the poller's. It writes a file
+  and sends nothing. Saved under another name, the signals stay "not found", and the status line says so.
 
 In the file it's the `obd2` object (see the layout format, `docs/sdash-format.md`); `"onOpen": "off"` stops the bar
 being offered. A poll set can only name PIDs, DTC reading and UDS ECUs: it can't clear codes or send anything else,

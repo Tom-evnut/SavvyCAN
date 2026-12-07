@@ -43,6 +43,7 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9c: the poll set in the `.sdash` (`obd2` key): offered in a bar when the file opens (Start Polling, Load Only, Add to Current Poll / Replace), an opt-in "always start" kept on this computer only, a polling line with Stop, a poll the dashboard started stops when it closes; Options > OBD-II Polling... | `dashboard-poll-set` | not offered yet |
 | Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` | not offered yet |
 | Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` | not offered yet |
+| Signal dashboard, phase 9f: Make DBC from the dashboard: when its OBD-II signals name a DBC file that isn't loaded, the bar offers Make DBC..., which has the OBD-II Poller write it for the ECUs the signals name and load it (writes a file, sends nothing) | `dashboard-make-obd-dbc` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -180,6 +181,20 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-07: Make DBC from the dashboard (`dashboard-make-obd-dbc`, dashboard phase 9f)
+
+- `DashPollSet::missingDbcs()` finds the DBC files a layout's `OBD2_ECU_` signals name that aren't loaded (widgets,
+  derived signals' and triggers' inputs), with the ECUs their message names give and the bus a signal names.
+- The dashboard's bar says which file is missing, with **Make DBC...** and Not Now. It comes before the "not polled"
+  line (nothing decodes until the file is loaded) and shows in log review too. The polling line adds it while a
+  poll runs. Make DBC... asks where to save (suggesting the file name the signals give, in the folder the poller's
+  Make DBC last used), then `PollerLink::makeDbc` has `Obd2Window::makeDbc(path, bus, ecus)` write and attach it:
+  the bus a signal names, else the dashboard's poll set's, else the poller's, else 0. A file saved under another
+  name is loaded but the status line says the signals still don't find it. Writes a file; sends nothing.
+- `Obd2Window::makeDbc` has an overload for given ECUs and bus; the poller's own Make DBC... uses it too.
+- Tests: `TestDashboard` 176 (`testMakeObdDbc`), `TestObd2Window` 36 (`testMakeDbcForEcus`), under ASan/UBSan.
+  Docs: `help/dashboard.md`, `help/obd2.md`.
 
 ### 2026-12-06: Poll sets written by an AI (`dashboard-poll-ai`, dashboard phase 9e)
 

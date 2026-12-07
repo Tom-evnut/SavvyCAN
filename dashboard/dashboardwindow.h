@@ -11,6 +11,7 @@
 #include "dashlayout.h"
 #include "signalhub.h" //TriggerHit
 #include "dtctracker.h"
+#include "dashpollset.h"
 #include "dashsender.h"
 
 class QAction;
@@ -123,6 +124,12 @@ public:
     QJsonObject pollThemSet() const; //the file's poll set, with the PIDs its widgets show added; else those PIDs
     QJsonObject offeredPollSet() const { return offeredSet; } //what the bar offers now
     QString dtcTriggerNote() const; //under a DTC trigger in Triggers...: when nothing asks for codes
+
+    //Phase 9f: OBD DBC files the layout's signals name that aren't loaded. The bar offers Make DBC... (with the poller
+    //linked), which writes the file for the ECUs the signals name and loads it; it sends nothing.
+    QList<DashPollSet::MissingDbc> missingObdDbcs() const { return missingDbcs; }
+    void makeObdDbc();                          //asks where to save the first one, then makeObdDbcAt
+    QString makeObdDbcAt(const QString &path);  //the empty text when written and loaded, else why not
     DashWidget *addEventLog();
     DashWidget *addWidgetOfType(const QString &type); //default size, first free space, no signal
 
@@ -290,6 +297,8 @@ private:
     void setOffer(const QJsonObject &set);
     int notPolledPids = 0;
     bool hintDismissed = false; //Not Now on the "not polled" line, until another file opens
+    QList<DashPollSet::MissingDbc> missingDbcs;
+    QString missingDbcText() const;
 
     QSplitter *splitter;
     QWidget *signalPanel;
@@ -311,6 +320,7 @@ private:
     QPushButton *pollShowButton;
     QPushButton *pollForgetButton;
     QPushButton *pollThemButton;
+    QPushButton *pollMakeDbcButton;
     QCheckBox *pollAlwaysCheck;
     QAction *pauseAction;
     QAction *armAction;

@@ -219,6 +219,10 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
         hintDismissed = false;
         offerPollSet();
     });
+    pollMakeDbcButton = pollButton("pollMakeDbc", tr("Make DBC..."), tr("Write the OBD-II DBC file this dashboard's "
+                                                                        "signals name, for the ECUs they name, and "
+                                                                        "load it (sends nothing)"));
+    connect(pollMakeDbcButton, &QPushButton::clicked, this, &DashboardWindow::makeObdDbc);
     connect(pollStartButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Start); });
     connect(pollAddButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Add); });
     connect(pollReplaceButton, &QPushButton::clicked, this, [this]() { answerPollOffer(PollAnswer::Replace); });
@@ -939,6 +943,58 @@ QJsonObject DashboardWindow::pollThemSet() const
     return DashPollSet::mergedInto(layout.obd2, own, pids); //keys this version doesn't know, and onOpen, stay
 }
 
+QString DashboardWindow::missingDbcText() const
+{
+    if (missingDbcs.isEmpty()) return QString();
+    if (missingDbcs.size() == 1)
+        return tr("This dashboard's OBD-II signals are in %1, which isn't loaded, so they can't show. Make DBC... "
+                  "writes it and loads it.").arg(missingDbcs.first().file);
+    QStringList files;
+    for (const DashPollSet::MissingDbc &m : missingDbcs) files << m.file;
+    return tr("%1 OBD-II DBC files this dashboard's signals use aren't loaded: %2. Make DBC... writes the first.")
+        .arg(missingDbcs.size()).arg(files.join(", "));
+}
+
+void DashboardWindow::makeObdDbc()
+{
+    if (missingDbcs.isEmpty() || !pollerLink.makeDbc) return;
+    const DashPollSet::MissingDbc missing = missingDbcs.first();
+    QSettings settings;
+    QString folder = settings.value("OBD2/LastDbcFolder").toString(); //where the poller's Make DBC saves
+    if (folder.isEmpty() && !filePath.isEmpty()) folder = QFileInfo(filePath).absolutePath();
+    QString path = QFileDialog::getSaveFileName(this, tr("Make OBD-II DBC File"),
+                                                folder.isEmpty() ? missing.file : folder + "/" + missing.file,
+                                                tr("DBC files (*.dbc)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".dbc", Qt::CaseInsensitive)) path += ".dbc";
+    settings.setValue("OBD2/LastDbcFolder", QFileInfo(path).absolutePath());
+    const QString error = makeObdDbcAt(path);
+    if (!error.isEmpty()) QMessageBox::warning(this, tr("Make DBC"), error);
+}
+
+QString DashboardWindow::makeObdDbcAt(const QString &path)
+{
+    if (missingDbcs.isEmpty()) return tr("Every OBD-II DBC file this dashboard names is loaded.");
+    if (!pollerLink.makeDbc) return tr("The OBD-II Poller can't be reached from here.");
+    const DashPollSet::MissingDbc missing = missingDbcs.first();
+    //the bus a signal names, else the dashboard's poll set's, else the poller's, else 0
+    int bus = missing.bus;
+    OBD2PollSet::PollSet set;
+    if (bus < 0 && !layout.obd2.isEmpty() && OBD2PollSet::PollSet::fromJson(layout.obd2, &set)) bus = set.bus;
+    const PollerStatus poller = pollerStatus();
+    if (bus < 0 && poller.exists) bus = poller.bus;
+    bus = qMax(0, bus);
+    const QString error = pollerLink.makeDbc(path, bus, missing.ecus);
+    if (!error.isEmpty()) return error;
+    refresh(); //the signals find the file now
+    if (QFileInfo(path).fileName().compare(missing.file, Qt::CaseInsensitive) != 0)
+        showPollerNote(tr("DBC saved as %1, but this dashboard's signals name %2, so they stay \"not found\".")
+                           .arg(QFileInfo(path).fileName(), missing.file));
+    else
+        showPollerNote(tr("%1 written and attached to bus %2.").arg(missing.file).arg(bus));
+    return QString();
+}
+
 void DashboardWindow::updatePollHints()
 {
     QHash<SignalRef, QString> reasons;
@@ -962,7 +1018,10 @@ void DashboardWindow::updatePollHints()
             }
         }
     }
-    if (int(pids.size()) == notPolledPids && reasons == hub->notPolledReasons()) return;
+    const QList<DashPollSet::MissingDbc> missing =
+        pollerLink.makeDbc ? DashPollSet::missingDbcs(currentLayout(), dbcHandler) : QList<DashPollSet::MissingDbc>();
+    if (int(pids.size()) == notPolledPids && reasons == hub->notPolledReasons() && missing == missingDbcs) return;
+    missingDbcs = missing;
     notPolledPids = int(pids.size());
     hub->setNotPolled(reasons);
     for (DashWidget *w : allWidgets()) w->update();
@@ -1038,7 +1097,7 @@ void DashboardWindow::updatePollBar()
 {
     const QList<QWidget *> parts = {pollStartButton, pollAddButton, pollReplaceButton, pollLoadButton,
                                     pollNotNowButton, pollAlwaysCheck, pollStopButton, pollForgetButton, pollShowButton,
-                                    pollThemButton};
+                                    pollThemButton, pollMakeDbcButton};
     auto show = [&](std::initializer_list<QWidget *> shown, const QString &text) {
         for (QWidget *w : parts) w->setVisible(std::find(shown.begin(), shown.end(), w) != shown.end());
         pollLabel->setText(text);
@@ -1124,10 +1183,22 @@ void DashboardWindow::updatePollBar()
                                               : tr("%1 PIDs this dashboard shows aren't in it.").arg(notPolledPids));
             shown << pollThemButton;
         }
+        if (!missingDbcs.isEmpty())
+        {
+            text += " " + missingDbcText();
+            shown << pollMakeDbcButton;
+        }
         if (pollerLink.showPoller) shown << pollShowButton;
         for (QWidget *w : parts) w->setVisible(shown.contains(w));
         pollLabel->setText(text);
         pollBanner->show();
+        return;
+    }
+    //a missing OBD DBC comes first: until it's loaded nothing decodes, polled or not. Making it sends nothing, so it's
+    //offered in log review too (the log's answers decode once it's loaded).
+    if (!missingDbcs.isEmpty() && !hintDismissed)
+    {
+        show({pollMakeDbcButton, pollNotNowButton}, missingDbcText());
         return;
     }
     if (notPolledPids > 0 && !hintDismissed && !reviewing)
@@ -1156,7 +1227,7 @@ QStringList DashboardWindow::pollBarButtons() const
     QStringList list;
     if (!isPollBarShown()) return list;
     for (QPushButton *b : {pollStartButton, pollAddButton, pollReplaceButton, pollLoadButton, pollNotNowButton,
-                           pollStopButton, pollForgetButton, pollThemButton, pollShowButton})
+                           pollStopButton, pollForgetButton, pollThemButton, pollMakeDbcButton, pollShowButton})
         if (!b->isHidden()) list << b->text();
     return list;
 }

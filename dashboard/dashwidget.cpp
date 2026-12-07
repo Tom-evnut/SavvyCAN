@@ -530,7 +530,7 @@ QString DashWidget::tooltipText() const
         {
             lines << (hub ? hub->problem(ref) : tr("Not in any loaded DBC file")).toHtmlEscaped();
             if (ref.message.startsWith("OBD2_ECU_", Qt::CaseInsensitive))
-                lines << tr("Make DBC... in the OBD-II Poller writes it.").toHtmlEscaped();
+                lines << tr("Make DBC... (in the dashboard's bar, or in the OBD-II Poller) writes it.").toHtmlEscaped();
             continue;
         }
         const QString notPolled = hub ? hub->notPolledReason(ref) : QString();

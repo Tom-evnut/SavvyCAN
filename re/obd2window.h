@@ -84,6 +84,8 @@ public:
     QList<quint32> dbcEcus() const;
     //Writes the OBD DBC to path and hands it to the DBC loader
     bool makeDbc(const QString &path, QString *error = nullptr);
+    //the same for the ECUs and bus given (a dashboard's missing OBD DBC, phase 9f)
+    bool makeDbc(const QString &path, int bus, const QList<quint32> &ecus, QString *error = nullptr);
     //The signals for the ticked PIDs (a PID for all ECUs gives one per ECU in dbcEcus())
     QList<GraphSignal> polledSignals() const;
 

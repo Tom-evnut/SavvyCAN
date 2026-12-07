@@ -51,6 +51,17 @@ namespace DashPollSet
     //paste report (empty when there's nothing to say). Never starts anything.
     QJsonObject joined(const QJsonObject &own, const QJsonObject &pasted, QString *note = nullptr);
 
+    //Phase 9f: an OBD DBC file the layout's signals name (OBD2_ECU_ messages) that isn't loaded
+    struct MissingDbc
+    {
+        QString file;         //the file name the signals give, such as OBD2_bus0.dbc
+        int bus = -1;         //the bus a signal names, -1 when they leave it to the file
+        QList<quint32> ecus;  //the ECUs (reply IDs) its messages are named for, in order
+        bool operator==(const MissingDbc &o) const { return file == o.file && bus == o.bus && ecus == o.ecus; }
+    };
+    //every signal the layout uses (widgets, derived signals' and triggers' inputs), by file in the order first named
+    QList<MissingDbc> missingDbcs(const DashLayout &layout, const DBCHandler *handler);
+
     static constexpr int DtcIntervalMs = 5000;
 }
 

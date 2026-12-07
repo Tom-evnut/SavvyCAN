@@ -390,7 +390,16 @@ QList<quint32> Obd2Window::dbcEcus() const
 
 bool Obd2Window::makeDbc(const QString &path, QString *error)
 {
-    QList<quint32> ecus = dbcEcus();
+    return makeDbc(path, currentBus(), dbcEcus(), error);
+}
+
+bool Obd2Window::makeDbc(const QString &path, int bus, const QList<quint32> &ecus, QString *error)
+{
+    if (ecus.isEmpty())
+    {
+        if (error) *error = tr("No ECUs to write the DBC for.");
+        return false;
+    }
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
@@ -399,8 +408,8 @@ bool Obd2Window::makeDbc(const QString &path, QString *error)
     }
     file.write(OBD2::makeDbc(ecus).toUtf8());
     file.close();
-    if (dbcLoader && !dbcLoader(path, currentBus(), ecus, error)) return false;
-    lblStatus->setText(tr("DBC written to %1 and attached to bus %2").arg(path).arg(currentBus()));
+    if (dbcLoader && !dbcLoader(path, bus, ecus, error)) return false;
+    lblStatus->setText(tr("DBC written to %1 and attached to bus %2").arg(path).arg(bus));
     return true;
 }
 

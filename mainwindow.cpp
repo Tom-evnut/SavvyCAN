@@ -3342,6 +3342,13 @@ void MainWindow::showDashboard()
         link.renameOwner = [this](const QString &from, const QString &to) {
             if (obd2Window) obd2Window->renamePollOwner(from, to);
         };
+        //phase 9f: the dashboard's missing OBD DBC, written and loaded by the poller's Make DBC (sends nothing)
+        link.makeDbc = [this](const QString &path, int bus, const QList<quint32> &ecus) {
+            obd2WindowCreate();
+            QString error;
+            if (obd2Window->makeDbc(path, bus, ecus, &error)) return QString();
+            return error.isEmpty() ? tr("The DBC file couldn't be written.") : error;
+        };
         dashboardWindow->setPollerLink(link);
         obd2LinkChanged(); //a poller opened before the dashboard
     }

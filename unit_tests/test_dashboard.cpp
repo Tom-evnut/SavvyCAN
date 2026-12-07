@@ -263,6 +263,8 @@ private slots:
     void testAiPollSetSignalList();
     void testAiPollSetImport();
     void testAiPollSetJoin();
+    //phase 9f: Make DBC from the dashboard
+    void testMakeObdDbc();
     void testImportShapes();
     void testImportSignals();
     void testImportRepairs();
@@ -8533,6 +8535,115 @@ void TestDashboard::testAiPollSetImport()
         QVERIFY(import.layout().obd2.isEmpty());
         QVERIFY(notesText(import).contains("OBD-II poll set left out"));
     }
+}
+
+// ---------- phase 9f: Make DBC from the dashboard ----------
+
+void TestDashboard::testMakeObdDbc()
+{
+    FakePoller poller;
+    auto window = std::make_unique<DashboardWindow>(&frames, dbc, 2);
+    poller.window = window.get();
+    int sends = 0;
+    window->setSendCallback([&](const CommFrame &, QString *) { sends++; return true; });
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+
+    auto obdSignal = [](const QString &file, const QString &message, int bus) {
+        SignalRef r;
+        r.file = file;
+        r.message = message;
+        r.signal = "PID_0C_EngineSpeed";
+        r.bus = bus;
+        return r;
+    };
+    DashLayout layout = DashLayout::blank();
+    layout.pages[0].widgets << obdValue(obdSignal("OBD2_bus0.dbc", "OBD2_ECU_7E8", -1), 0)
+                            << obdValue(ref("ENGINE", "RPM"), 2); //loaded: not missing
+    DerivedSignal second;
+    second.name = "Second";
+    second.expression = "a";
+    second.inputs = {{"a", obdSignal("obd2_BUS0.dbc", "OBD2_ECU_7E9", -1)}}; //the same file, in another case
+    layout.derived = {second};
+    DashTrigger truck;
+    truck.name = "Truck";
+    truck.expression = "t > 1";
+    truck.inputs = {{"t", obdSignal("OBD2_bus1_29bit.dbc", "OBD2_ECU_18DAF110", 1)}};
+    layout.triggers = {truck};
+    layout.obd2 = QJsonDocument::fromJson(R"({"bus": 2, "items": [{"pid": "0x0C"}]})").object();
+
+    QList<DashPollSet::MissingDbc> missing = DashPollSet::missingDbcs(layout, dbc);
+    QCOMPARE(missing.size(), 2);
+    QCOMPARE(missing[0].file, QString("OBD2_bus0.dbc"));
+    QCOMPARE(missing[0].bus, -1);
+    QCOMPARE(missing[0].ecus, (QList<quint32>{0x7E8, 0x7E9}));
+    QCOMPARE(missing[1].file, QString("OBD2_bus1_29bit.dbc"));
+    QCOMPARE(missing[1].bus, 1);
+    QCOMPARE(missing[1].ecus, QList<quint32>{0x18DAF110});
+
+    //without Make DBC in the link: nothing offered
+    window->setDashLayout(layout);
+    window->setPollerLink(poller.link());
+    QVERIFY(window->missingObdDbcs().isEmpty());
+
+    //the poller's Make DBC, faked: writes an OBD DBC and loads it
+    QStringList made;
+    QString makeError;
+    PollerLink link = poller.link();
+    link.makeDbc = [&](const QString &path, int bus, const QList<quint32> &ecus) {
+        QStringList ids;
+        for (quint32 e : ecus) ids << OBD2PollSet::hexId(e);
+        made << QString("%1 bus %2 %3").arg(QFileInfo(path).fileName()).arg(bus).arg(ids.join(","));
+        if (!makeError.isEmpty()) return makeError;
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return QString("can't write");
+        file.write(obdDbc);
+        file.close();
+        DBCFile *loaded = dbc->loadDBCFile(path);
+        if (!loaded) return QString("can't load");
+        loaded->setAssocBus(bus);
+        return QString();
+    };
+    window->setPollerLink(link);
+    QCOMPARE(window->missingObdDbcs(), missing);
+    QCOMPARE(window->pollBarText(), QString("2 OBD-II DBC files this dashboard's signals use aren't loaded: OBD2_bus0.dbc, "
+                                            "OBD2_bus1_29bit.dbc. Make DBC... writes the first."));
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Not Now", "Make DBC..."}));
+    //in log review too: it sends nothing
+    window->reviewAt(0.0);
+    QCOMPARE(window->pollBarButtons(), (QStringList{"Not Now", "Make DBC..."}));
+    window->endReview();
+
+    //made for the ECUs the signals name, on the poll set's bus (no signal names one)
+    QCOMPARE(window->makeObdDbcAt(dir.filePath("OBD2_bus0.dbc")), QString());
+    QCOMPARE(made, QStringList{"OBD2_bus0.dbc bus 2 0x7E8,0x7E9"});
+    QCOMPARE(window->missingObdDbcs().size(), 1);
+    QVERIFY(window->statusText().contains("OBD2_bus0.dbc written and attached to bus 2."));
+    QCOMPARE(window->pollBarText(), QString("This dashboard's OBD-II signals are in OBD2_bus1_29bit.dbc, which isn't "
+                                            "loaded, so they can't show. Make DBC... writes it and loads it."));
+
+    //saved under another name: said; the signals still name the first
+    QCOMPARE(window->makeObdDbcAt(dir.filePath("trucks.dbc")), QString());
+    QCOMPARE(made.last(), QString("trucks.dbc bus 1 0x18DAF110")); //the bus the signal names
+    QVERIFY(window->statusText().contains("DBC saved as trucks.dbc, but this dashboard's signals name "
+                                          "OBD2_bus1_29bit.dbc, so they stay \"not found\"."));
+    QCOMPARE(window->missingObdDbcs().size(), 1);
+
+    //the poller's error comes back
+    makeError = "OBD2_bus1_29bit.dbc is already loaded";
+    QCOMPARE(window->makeObdDbcAt(dir.filePath("OBD2_bus1_29bit.dbc")), makeError);
+
+    //Not Now hides it; nothing left: nothing to make
+    window->answerPollOffer(DashboardWindow::PollAnswer::NotNow);
+    QVERIFY(!window->isPollBarShown());
+    makeError.clear();
+    QCOMPARE(window->makeObdDbcAt(dir.filePath("OBD2_bus1_29bit.dbc")), QString());
+    QVERIFY(window->missingObdDbcs().isEmpty());
+    QCOMPARE(window->makeObdDbcAt(dir.filePath("again.dbc")), QString("Every OBD-II DBC file this dashboard names is loaded."));
+
+    QCOMPARE(sends, 0);
+    QVERIFY(!poller.calls.join(" ").contains("Start"));
+    poller.window = nullptr;
 }
 
 void TestDashboard::testAiPollSetJoin()

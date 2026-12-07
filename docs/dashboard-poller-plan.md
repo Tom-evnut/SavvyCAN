@@ -432,7 +432,15 @@ shared `DashPollSet::mergedInto()`. `TestDashboard` 175 under ASan/UBSan.
   the examples still import with nothing to repair.
 - Docs: `docs/sdash-format.md` (Asking an AI), `docs/sdash.schema.json`, `FORK-CHANGES.md`.
 
-### 9f (optional, question 9): Make DBC from the dashboard (`dashboard-make-obd-dbc`)
+### 9f (optional, question 9): Make DBC from the dashboard (`dashboard-make-obd-dbc`, built 2026-12-07)
+
+As built (stacked on 9e): the action is a **Make DBC...** button in the poll bar rather than in a tooltip (tooltips
+can't be clicked); the tooltip points to it. `DashPollSet::missingDbcs()` (file names given by `OBD2_ECU_` signals
+that `getFileByName` doesn't find, case ignored), `PollerLink::makeDbc(path, bus, ecus)`,
+`Obd2Window::makeDbc(path, bus, ecus, error)`, `DashboardWindow::makeObdDbc()` (save dialog, suggesting the
+signals' file name in `OBD2/LastDbcFolder`) and `makeObdDbcAt(path)`. Offered in log review too, since it sends
+nothing. `TestDashboard` 176, `TestObd2Window` 36 under ASan/UBSan.
+
 
 - A "Make OBD DBC" action in the missing-DBC hint, calling the poller's `makeDbc()` through the link with the ECUs
   the layout names. Writes and loads a file; sends nothing.

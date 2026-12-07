@@ -96,6 +96,9 @@ struct PollerLink
     std::function<void()> showPoller;
     std::function<QJsonObject()> currentPollSet; //what the poller has now, as an "obd2" object (From Poller)
     std::function<void(const QString &from, const QString &to)> renameOwner; //the dashboard was saved under a new name
+    //Phase 9f: the poller's Make DBC for the ECUs given, written to path, loaded and attached to bus. Writes a file
+    //and sends nothing. The empty text on success, else why not.
+    std::function<QString(const QString &path, int bus, const QList<quint32> &ecus)> makeDbc;
     bool hasPollSetLink() const { return bool(usePollSet) && bool(stopPolling); }
 };
 
