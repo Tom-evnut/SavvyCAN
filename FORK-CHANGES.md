@@ -47,7 +47,8 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` (#51), merged as `e4603ad` (#55) | not offered yet |
 | Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` (#53), merged as `e4603ad` (#55) | not offered yet |
 | Signal dashboard, phase 9f: Make DBC from the dashboard: when its OBD-II signals name a DBC file that isn't loaded, the bar offers Make DBC..., which has the OBD-II Poller write it for the ECUs the signals name and load it (writes a file, sends nothing) | `dashboard-make-obd-dbc` (#54), merged as `e4603ad` (#55) | not offered yet |
-| Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber` | not offered yet |
+| Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
+| Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -185,6 +186,28 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-08: derived signals that use other derived signals (`derived-chains`)
+
+A roadmap follow-up: a formula could only use DBC signals, so `Energy` couldn't be worked out from `Power`.
+- **The order:** `DerivedSignal::evaluationOrder()` (in `dashlayout.*`) sorts the derived signals so each comes after
+  those it uses (Tarjan's strongly connected components), and lists any loops: a formula that uses its own signal,
+  directly or through others.
+- **The hub** (`signalhub.*`): `setDerivedSignals()` keeps that order (`derivedOrder`). A loop, or an input naming a
+  derived signal that isn't there, is that signal's error, and a signal using a broken one says which one and why.
+  - `syncInputs()` keeps every derived signal a shown one uses, with as much history as its users keep: users first,
+    in reverse order.
+  - In a frame, `evaluateChanged()` works out the changed ones in order, and each new value passes on to the
+    derived signals (and triggers) using it. `rebuildDerived()` and `resolve()` go in order too.
+- **The dialog:** Insert Signal lists the other derived signals, and typed names are tied to them
+  (`bindInputs(..., derivedNames)`).
+  - A name that is a derived signal and a DBC signal both has to be picked with Insert Signal.
+  - Renaming one changes the inputs of the formulas using it.
+  - OK refuses a loop, or a derived signal that's gone.
+- **Paste Layout** ties formula names to the other derived signals pasted, and to those already on the dashboard.
+- **The format:** a derived input can be `{"name": ..., "derived": ...}`. `docs/sdash-format.md` and the schema say so.
+- **Checked:** `TestDashboard` (3 new tests) under AddressSanitizer and UBSan in the `savvycan-test:qt6.10` image,
+  all unit tests, and the Release app build. Not yet tried in the running app.
 
 ### 2026-12-07: Dashboard time scrubber (`dashboard-time-scrubber`)
 
