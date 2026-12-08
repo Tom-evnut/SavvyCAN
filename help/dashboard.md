@@ -637,7 +637,8 @@ The dashboard can show the values at any moment in the frame list, from a loaded
   which moment is on show.
 - **Double-click a frame** in the main frame list, or click in a graph window: the dashboard shows each signal's
   value at that frame. This follows **Options > Follow the Time Cursor**, which is on unless you turn it off.
-- **Click on a dashboard graph**: the dashboard shows that moment, and the main frame list selects the frame there.
+- **Click on a dashboard graph**: the dashboard shows that moment, the main frame list selects the frame there, and
+  open graph windows and the flow view go to that moment too.
 
 A bar across the top says which moment is on show. Graphs show their time centred on it with a dashed line at it,
 and statistics cover their time around it. Click another point on a graph, or drag the scrubber, to move.
