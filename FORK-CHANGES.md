@@ -48,7 +48,8 @@ README notice again (`e56f5a3`); they stay on `fork-ci` only.
 | Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` (#53), merged as `e4603ad` (#55) | not offered yet |
 | Signal dashboard, phase 9f: Make DBC from the dashboard: when its OBD-II signals name a DBC file that isn't loaded, the bar offers Make DBC..., which has the OBD-II Poller write it for the ECUs the signals name and load it (writes a file, sends nothing) | `dashboard-make-obd-dbc` (#54), merged as `e4603ad` (#55) | not offered yet |
 | Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
-| Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains` | not offered yet |
+| Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | not offered yet |
+| A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward` | not offered yet |
 | This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -187,6 +188,24 @@ LilyGO T-2CAN-FD hardware.
 
 ## Change log
 
+### 2026-12-08: dashboard graph clicks reach graph and flow windows (`dashboard-click-forward`)
+
+A roadmap follow-up. A click on a dashboard graph selected the frame in the main frame list, but graph windows and
+the flow view stayed where they were. Passing MainWindow's own `sendCenterTimeID` on would have changed how those
+windows sync with each other, so a click from the dashboard now goes out on a new signal,
+`MainWindow::dashboardCenterTimeID`, connected to each graph window and the flow view when they open. They move as
+for a double-click in the frame list. Nothing else changes: a graph window's or the flow view's cursor still reaches
+the main list and the dashboard as before.
+
+Found on the way: the flow view's four time cursor connections in `showFlowViewWindow()` named the slots
+`gotCenterTimeID(int32_t,double)`, but the slots take `uint32_t`, so Qt refused them at run time. The flow view never
+followed the frame list or the dashboard, and never reached them either. A graph window only synced with it if the
+graph window was opened after the flow view. They now name the right slots. The graph-and-flow pair is connected
+once, when the flow view is made: before, the connections were attempted each time it was asked for. With
+**Synchronize windows** ticked in the flow view, its playback now moves the main list and the dashboard too, as that
+box says. A review it starts holds until Live.
+- **Checked:** the Release app build, and all unit tests, in the `savvycan-test:qt6.10` image. MainWindow has no
+  unit tests; not yet tried in the running app.
 ### 2026-12-08: derived signals that use other derived signals (`derived-chains`)
 
 A roadmap follow-up: a formula could only use DBC signals, so `Energy` couldn't be worked out from `Power`.
