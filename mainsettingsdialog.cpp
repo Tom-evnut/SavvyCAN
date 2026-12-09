@@ -6,9 +6,19 @@
 #include <QDir>
 #include <QRegularExpression>
 #include <QCoreApplication>
+#include <QScrollArea>
+#include <QScreen>
+#include <QVBoxLayout>
 #include <QDebug>
 #include <QScreen>
 #include "simplecrypt.h"
+#include "mcp/mcpserver.h"
+#include "mcp/mcpfiles.h"
+#include "mcp/mcptransmit.h"
+#include <QDir>
+#include <QFileDialog>
+#include <QClipboard>
+#include <QGuiApplication>
 
 //using this simple encryption library to obfuscate stored password a bit. It's not super secure but better than
 //storing a password in straight plaintext. You have the source to this application anyway, whatever algorithm used,
@@ -58,6 +68,12 @@ MainSettingsDialog::MainSettingsDialog(QWidget *parent) :
 {
     QSettings settings;
     ui->setupUi(this);
+
+    // The .ui wraps every setting in a scroll area so translations or larger fonts stay reachable;
+    // just keep the dialog from opening larger than the screen.
+    if (QScreen *currentScreen = screen()) {
+        resize(size().boundedTo(currentScreen->availableGeometry().size() * 0.9));
+    }
 
     populateLanguageCombo();
 
@@ -166,6 +182,34 @@ MainSettingsDialog::MainSettingsDialog(QWidget *parent) :
     ui->spinMaximumFrames->setValue(settings.value("Main/MaximumFrames", maxFramesDefault).toInt());
     ui->spinBytesPerLine->setValue(settings.value("Main/BytesPerLine", 8).toInt());
 
+    //AI agent access (MCP). The token is made the first time so there is never a server without one.
+    QString mcpToken = settings.value("Mcp/Token").toString();
+    if (mcpToken.isEmpty())
+    {
+        mcpToken = McpServer::generateToken();
+        settings.setValue("Mcp/Token", mcpToken);
+    }
+    ui->cbMcpEnable->setChecked(settings.value("Mcp/Enabled", false).toBool());
+    ui->spinMcpPort->setKeyboardTracking(false); //only report the port once it has been typed in full
+    ui->spinMcpPort->setValue(settings.value("Mcp/Port", McpServer::DefaultPort).toInt());
+    ui->lineMcpToken->setText(mcpToken);
+    ui->cbMcpAllowControl->setChecked(settings.value("Mcp/AllowControl", false).toBool());
+    ui->lineMcpFolder->setText(QDir::toNativeSeparators(settings.value("Mcp/FileFolder", McpFileSandbox::defaultRoot()).toString()));
+    ui->cbMcpAllowTransmit->setChecked(settings.value("Mcp/AllowTransmit", false).toBool());
+    ui->lineMcpTransmitBuses->setText(settings.value("Mcp/TransmitBuses", "all").toString());
+    ui->spinMcpTransmitRate->setKeyboardTracking(false);
+    ui->spinMcpTransmitRate->setValue(settings.value("Mcp/TransmitRate", McpTransmitter::DefaultMaxPerSecond).toInt());
+    ui->cbMcpConfirmTransmit->setChecked(settings.value("Mcp/ConfirmTransmit", true).toBool());
+    auto enableTransmitRows = [this]() {
+        const bool on = ui->cbMcpAllowTransmit->isChecked();
+        for (QWidget *w : {(QWidget *)ui->labelMcpTransmitBuses, (QWidget *)ui->lineMcpTransmitBuses,
+                           (QWidget *)ui->labelMcpTransmitRate, (QWidget *)ui->spinMcpTransmitRate,
+                           (QWidget *)ui->cbMcpConfirmTransmit})
+            w->setEnabled(on);
+    };
+    enableTransmitRows();
+    connect(ui->cbMcpAllowTransmit, &QCheckBox::toggled, this, enableTransmitRows);
+
     //just for simplicity they all call the same function and that function updates all settings at once
     connect(ui->comboLanguage, SIGNAL(currentIndexChanged(int)), this, SLOT(updateSettings()));
     connect(ui->cbDisplayHex, SIGNAL(toggled(bool)), this, SLOT(updateSettings()));
@@ -203,6 +247,31 @@ MainSettingsDialog::MainSettingsDialog(QWidget *parent) :
     connect(ui->spinBytesPerLine, SIGNAL(valueChanged(int)), this, SLOT(updateSettings()));
     connect(ui->cbShowSendPanel, SIGNAL(toggled(bool)), this, SLOT(updateSettings()));
     connect(ui->cbEnableFrameHighlight, SIGNAL(toggled(bool)), this, SLOT(updateSettings()));
+    connect(ui->cbMcpEnable, &QCheckBox::toggled, this, &MainSettingsDialog::updateSettings);
+    connect(ui->spinMcpPort, &QSpinBox::valueChanged, this, &MainSettingsDialog::updateSettings);
+    connect(ui->cbMcpAllowControl, &QCheckBox::toggled, this, &MainSettingsDialog::updateSettings);
+    connect(ui->lineMcpFolder, &QLineEdit::editingFinished, this, &MainSettingsDialog::updateSettings);
+    connect(ui->cbMcpAllowTransmit, &QCheckBox::toggled, this, &MainSettingsDialog::updateSettings);
+    connect(ui->lineMcpTransmitBuses, &QLineEdit::editingFinished, this, &MainSettingsDialog::updateSettings);
+    connect(ui->spinMcpTransmitRate, &QSpinBox::valueChanged, this, &MainSettingsDialog::updateSettings);
+    connect(ui->cbMcpConfirmTransmit, &QCheckBox::toggled, this, &MainSettingsDialog::updateSettings);
+    connect(ui->btnMcpFolder, &QPushButton::clicked, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(this, tr("Folder AI Agents May Use"),
+                                                              QDir::fromNativeSeparators(ui->lineMcpFolder->text()));
+        if (dir.isEmpty()) return;
+        ui->lineMcpFolder->setText(QDir::toNativeSeparators(dir));
+        updateSettings();
+    });
+    connect(ui->btnMcpNewToken, &QPushButton::clicked, this, [this]() {
+        ui->lineMcpToken->setText(McpServer::generateToken());
+        updateSettings();
+    });
+    connect(ui->btnMcpCopyCommand, &QPushButton::clicked, this, [this]() {
+        QGuiApplication::clipboard()->setText(
+            QString("claude mcp add --transport http savvycan http://127.0.0.1:%1/mcp --header \"Authorization: Bearer %2\"")
+                .arg(ui->spinMcpPort->value()).arg(ui->lineMcpToken->text()));
+        ui->btnMcpCopyCommand->setText(tr("Copied"));
+    });
 
     //settings are saved as they change; Close goes through closeEvent so the last edit is saved too
     connect(ui->buttonBox, &QDialogButtonBox::rejected, this, &QWidget::close);
@@ -333,6 +402,24 @@ void MainSettingsDialog::updateSettings()
     settings.setValue("Remote/User", ui->lineRemoteUser->text());
     QByteArray encPass = crypto.encryptToByteArray(ui->lineRemotePassword->text());
     settings.setValue("Remote/Pass", encPass);
+
+    settings.setValue("Mcp/Enabled", ui->cbMcpEnable->isChecked());
+    settings.setValue("Mcp/Port", ui->spinMcpPort->value());
+    settings.setValue("Mcp/Token", ui->lineMcpToken->text());
+    settings.setValue("Mcp/AllowControl", ui->cbMcpAllowControl->isChecked());
+    const QString mcpFolder = QDir::fromNativeSeparators(ui->lineMcpFolder->text().trimmed());
+    settings.setValue("Mcp/FileFolder", mcpFolder.isEmpty() ? McpFileSandbox::defaultRoot() : mcpFolder);
+    settings.setValue("Mcp/AllowTransmit", ui->cbMcpAllowTransmit->isChecked());
+    {
+        //keep the last good list if the text is not one; never guess at which buses were meant
+        bool allBuses;
+        QSet<int> buses;
+        if (McpTransmitter::parseBuses(ui->lineMcpTransmitBuses->text(), &allBuses, &buses))
+            settings.setValue("Mcp/TransmitBuses", McpTransmitter::busesText(allBuses, buses));
+        ui->lineMcpTransmitBuses->setText(settings.value("Mcp/TransmitBuses", "all").toString());
+    }
+    settings.setValue("Mcp/TransmitRate", ui->spinMcpTransmitRate->value());
+    settings.setValue("Mcp/ConfirmTransmit", ui->cbMcpConfirmTransmit->isChecked());
 
     settings.sync();
     emit updatedSettings();

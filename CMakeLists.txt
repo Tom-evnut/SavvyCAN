@@ -97,6 +97,20 @@ qt_add_executable(SavvyCAN WIN32 MACOSX_BUNDLE
     lognotespanel.cpp lognotespanel.h
     markerpresets.cpp markerpresets.h
     markerpresetsdialog.cpp markerpresetsdialog.h
+    mcp/mcpactivitywindow.cpp mcp/mcpactivitywindow.h
+    mcp/mcpdispatcher.cpp mcp/mcpdispatcher.h
+    mcp/mcpfiles.cpp mcp/mcpfiles.h
+    mcp/mcpframematch.cpp mcp/mcpframematch.h
+    mcp/mcpframetap.cpp mcp/mcpframetap.h
+    mcp/mcphost.h
+    mcp/mcphttp.cpp mcp/mcphttp.h
+    mcp/mcpserver.cpp mcp/mcpserver.h
+    mcp/mcptools.cpp mcp/mcptools.h
+    mcp/mcptools_control.cpp
+    mcp/mcptools_dbc.cpp
+    mcp/mcptools_transmit.cpp
+    mcp/mcptools_wait.cpp
+    mcp/mcptransmit.cpp mcp/mcptransmit.h
     windowfit.cpp windowfit.h
     shortcutcheck.cpp shortcutcheck.h
     frameplaybackobject.cpp frameplaybackobject.h
@@ -197,12 +211,33 @@ qt_add_executable(SavvyCAN WIN32 MACOSX_BUNDLE
     signalviewerwindow.cpp signalviewerwindow.h
     simplecrypt.cpp simplecrypt.h
     triggerdialog.cpp triggerdialog.h triggerdialog.ui
+    plottheme.cpp plottheme.h
+    themewatcher.cpp themewatcher.h
     utility.cpp utility.h
     utils/HexSpinBox.h
     utils/lfqueue.h
     images.qrc icons.qrc
     ui/bisectwindow.ui ui/canbridgewindow.ui ui/candatagrid.ui ui/connectionwindow.ui ui/dbccomparatorwindow.ui ui/dbcloadsavewindow.ui ui/dbcmaineditor.ui ui/dbcmessageeditor.ui ui/dbcnodeduplicateeditor.ui ui/dbcnodeeditor.ui ui/dbcnoderebaseeditor.ui ui/dbcsignaleditor.ui ui/discretestatewindow.ui ui/filecomparatorwindow.ui ui/flexrayschedulewindow.ui ui/udsfirmwareuploaderwindow.ui ui/flowviewwindow.ui ui/frameinfowindow.ui ui/frameplaybackwindow.ui ui/framesenderwindow.ui ui/fuzzingwindow.ui ui/graphingwindow.ui ui/helpwindow.ui ui/isotp_interpreterwindow.ui ui/mainsettingsdialog.ui ui/mainwindow.ui ui/motorcontrollerconfigwindow.ui ui/newconnectiondialog.ui ui/newgraphdialog.ui ui/rangestatewindow.ui ui/scriptingwindow.ui ui/searchwindow.ui ui/signalviewerwindow.ui ui/snifferwindow.ui ui/temporalgraphwindow.ui ui/udsscanwindow.ui
 )
+
+get_filename_component(QT_TRANSLATIONS_DIR "${QT6_INSTALL_TRANSLATIONS}"
+    ABSOLUTE BASE_DIR "${QT6_INSTALL_PREFIX}")
+set(QT_STANDARD_TRANSLATIONS)
+foreach(LANGUAGE de tr pt_BR)
+    set(TRANSLATION_FILE "${QT_TRANSLATIONS_DIR}/qtbase_${LANGUAGE}.qm")
+    if(EXISTS "${TRANSLATION_FILE}")
+        list(APPEND QT_STANDARD_TRANSLATIONS "${TRANSLATION_FILE}")
+    else()
+        message(WARNING "Qt standard translation not found: ${TRANSLATION_FILE}")
+    endif()
+endforeach()
+if(QT_STANDARD_TRANSLATIONS)
+    qt_add_resources(SavvyCAN qt_standard_translations
+        PREFIX "/translations"
+        BASE "${QT_TRANSLATIONS_DIR}"
+        FILES ${QT_STANDARD_TRANSLATIONS}
+    )
+endif()
 
 if(APPLE)
     set(APP_ICON_MACOS "${CMAKE_CURRENT_SOURCE_DIR}/icons/SavvyIcon.icns")
@@ -357,6 +392,25 @@ if(BUILD_TESTS)
         Qt6::Test
     )
     set_debug_sanitizer_options(SavvyCAN_tests)
+
+    # MCP (AI agent access) tests: protocol, HTTP parsing and the live frame recorder. No GUI needed.
+    qt_add_executable(SavvyCAN_mcp_tests
+        test/tst_mcp.cpp
+        mcp/mcpdispatcher.cpp mcp/mcpdispatcher.h
+        mcp/mcpfiles.cpp mcp/mcpfiles.h
+        mcp/mcpframematch.cpp mcp/mcpframematch.h
+        mcp/mcphttp.cpp mcp/mcphttp.h
+        mcp/mcpframetap.cpp mcp/mcpframetap.h
+        mcp/mcptransmit.cpp mcp/mcptransmit.h
+        can_structs.cpp can_structs.h
+    )
+    target_include_directories(SavvyCAN_mcp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(SavvyCAN_mcp_tests PRIVATE
+        Qt6::Core
+        Qt6::SerialBus
+        Qt6::Test
+    )
+    set_debug_sanitizer_options(SavvyCAN_mcp_tests)
     install(TARGETS SavvyCAN_tests
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )

@@ -1,10 +1,13 @@
 #include "mainwindow.h"
 #include "windowfit.h"
+#include "themewatcher.h"
 #include <QApplication>
 #include <QKeyEvent>
 #include <QTranslator>
+#include <QLibraryInfo>
 #include <QLocale>
 #include <QDebug>
+#include <QThreadPool>
 
 class SavvyCANApplication : public QApplication
 {
@@ -60,6 +63,9 @@ int main(int argc, char *argv[])
 
     SavvyCANApplication a(argc, argv);
 
+    //start tracking light/dark and other palette changes before any window exists
+    ThemeWatcher::instance();
+
     //Add a local path for Qt extensions, to allow for per-application extensions.
     a.addLibraryPath("plugins");
 
@@ -83,7 +89,21 @@ int main(int argc, char *argv[])
     QString lang = locale.name();
     QString shortLang = locale.name().left(2);
 
-    if (QString translationDir = QCoreApplication::applicationDirPath() + "/translations"; !translator.load("SavvyCAN_" + lang, translationDir)) {
+    QTranslator qtTranslator;
+    const QString translationDir = QCoreApplication::applicationDirPath() + "/translations";
+    const QStringList qtTranslationDirs = {
+        translationDir,
+        QStringLiteral(":/translations"),
+        QLibraryInfo::path(QLibraryInfo::TranslationsPath)
+    };
+    for (const QString &directory : qtTranslationDirs) {
+        if (qtTranslator.load(locale, QStringLiteral("qtbase"), QStringLiteral("_"), directory)) {
+            a.installTranslator(&qtTranslator);
+            break;
+        }
+    }
+
+    if (!translator.load("SavvyCAN_" + lang, translationDir)) {
         translator.load("SavvyCAN_" + shortLang, translationDir);
     }
     a.installTranslator(&translator);
@@ -102,6 +122,9 @@ int main(int argc, char *argv[])
     a.mainWindow->show();
 
     int retCode = a.exec();
+    //let device scans still running on worker threads finish first: a QtSerialBus plugin may
+    //not return once the application is being torn down
+    QThreadPool::globalInstance()->waitForDone();
 
     delete a.mainWindow; a.mainWindow = NULL;
 

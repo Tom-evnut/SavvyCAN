@@ -12,7 +12,7 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 # Find Qt6
-find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core Test SerialBus Widgets)
+find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Core Test SerialBus Widgets PrintSupport)
 
 # Directories where SavvyCAN headers live
 set(SAVVYCAN_INCLUDE_DIRS
@@ -227,6 +227,36 @@ target_link_libraries(TestLogNotesUi
     Qt6::Widgets
 )
 
+###### DBC message editor test ######
+set(TEST_SOURCES_DBC_MESSAGE_EDITOR
+    test_dbc_message_editor.cpp
+    ../dbc/dbcmessageeditor.cpp  # the class under test
+    ../dbc/dbchandler.cpp
+    ../dbc/dbc_classes.cpp
+    ../helpwindow.cpp
+    ../utility.cpp
+    ../ui/dbcmessageeditor.ui
+    ../ui/helpwindow.ui
+)
+
+add_executable(TestDbcMessageEditor ${TEST_SOURCES_DBC_MESSAGE_EDITOR})
+
+set_target_properties(TestDbcMessageEditor PROPERTIES
+    AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../ui"
+)
+
+target_include_directories(TestDbcMessageEditor PRIVATE
+    ${SAVVYCAN_INCLUDE_DIRS}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../dbc
+)
+
+target_link_libraries(TestDbcMessageEditor
+    Qt6::Core
+    Qt6::Test
+    Qt6::SerialBus
+    Qt6::Widgets
+)
+
 ###### FlexRay slot x cycle analysis ######
 add_executable(TestFlexRaySchedule
     test_flexray_schedule.cpp
@@ -270,6 +300,57 @@ target_link_libraries(TestDbcEncode
     Qt6::Test
     Qt6::SerialBus
     Qt6::Widgets
+)
+
+###### theme helpers test ######
+add_executable(TestTheme
+    test_theme.cpp
+    ../themewatcher.cpp
+    ../utility.cpp
+)
+
+target_include_directories(TestTheme PRIVATE ${SAVVYCAN_INCLUDE_DIRS})
+
+target_link_libraries(TestTheme
+    Qt6::Core
+    Qt6::Test
+    Qt6::SerialBus
+    Qt6::Widgets
+)
+
+###### JSEdit (theme + highlighter) test ######
+add_executable(TestJSEdit
+    test_jsedit.cpp
+    ../jsedit.cpp
+    ../utility.cpp
+)
+
+target_include_directories(TestJSEdit PRIVATE ${SAVVYCAN_INCLUDE_DIRS})
+
+target_link_libraries(TestJSEdit
+    Qt6::Core
+    Qt6::Test
+    Qt6::SerialBus
+    Qt6::Widgets
+)
+
+###### plot theme test ######
+add_executable(TestPlotTheme
+    test_plottheme.cpp
+    ../plottheme.cpp
+    ../themewatcher.cpp
+    ../qcustomplot.cpp
+    ../utility.cpp
+)
+
+target_include_directories(TestPlotTheme PRIVATE ${SAVVYCAN_INCLUDE_DIRS})
+
+target_link_libraries(TestPlotTheme
+    Qt6::Core
+    Qt6::Test
+    Qt6::SerialBus
+    Qt6::Widgets
+    Qt6::PrintSupport
 )
 
 ###### signal dashboard ######
@@ -339,7 +420,12 @@ add_test(NAME TestFileDialogSplit COMMAND TestFileDialogSplit)
 add_test(NAME TestGitHub COMMAND TestGitHub)
 add_test(NAME TestLogNotes COMMAND TestLogNotes)
 add_test(NAME TestLogNotesUi COMMAND TestLogNotesUi)
+add_test(NAME TestDbcMessageEditor COMMAND TestDbcMessageEditor)
+add_test(NAME TestTheme COMMAND TestTheme)
+add_test(NAME TestJSEdit COMMAND TestJSEdit)
+add_test(NAME TestPlotTheme COMMAND TestPlotTheme)
 add_test(NAME TestDashboard COMMAND TestDashboard)
 add_test(NAME TestFlexRaySchedule COMMAND TestFlexRaySchedule)
 add_test(NAME TestGvretClock COMMAND TestGvretClock)
 add_test(NAME TestDbcEncode COMMAND TestDbcEncode)
+

@@ -43,6 +43,13 @@
 #include "re/searchwindow.h"
 #include "re/flexrayschedulewindow.h"
 #include "croplogdialog.h"
+
+class McpServer;
+class McpFrameTap;
+class McpFileSandbox;
+class McpActivityWindow;
+class McpTransmitter;
+#include "mcp/mcphost.h"
 #include "lognotes.h"
 #include "markerpresets.h"
 #include <QShortcut>
@@ -69,7 +76,7 @@ namespace Ui {
 class MainWindow;
 }
 
-class MainWindow : public QMainWindow
+class MainWindow : public QMainWindow, public McpHost
 {
     Q_OBJECT
 
@@ -210,6 +217,7 @@ private:
     bool ignoreDBCColors;
     bool CSVAbsTime;
     bool bDirty; //have frames been added or subtracted since the last save/load?
+    int savedFrameCount; //frames the main window held at the last save/load; -1 if cleared or edited since
     bool useFiltered; //should sub-windows use the unfiltered or filtered frames list?
     bool inhibitSenderChanged;
 
@@ -277,6 +285,37 @@ private:
     QLabel lbStatusFilename;
     QLabel lbStatusDatabase;
     QLabel lbHelp;
+    QLabel lbMcpStatus;
+    McpServer *mcpServer = nullptr;  //AI agent access (Model Context Protocol)
+    McpFrameTap *mcpTap = nullptr;
+    McpFileSandbox *mcpFiles = nullptr;
+    McpActivityWindow *mcpActivity = nullptr;
+    McpTransmitter *mcpTransmit = nullptr;
+    bool mcpTransmitNoAsk = false;  //the user chose "Send, and Stop Asking"
+    bool mcpStartFailed = false;
+    void updateMcpStatus();
+    QString mcpRunningToken;
+    void applyMcpSettings();
+    void showMcpActivity();
+    void turnOffMcp();
+
+    //McpHost: what AI agents' control tools may do here
+    bool mcpCaptureRunning() const override;
+    void mcpSetCapture(bool running) override;
+    void mcpClearFrames() override;
+    void mcpSetInterpret(bool on) override;
+    void mcpFiltersChanged() override;
+    bool mcpAddMarker(qint64 timeUs, const QString &text, QString *error) override;
+    bool mcpNewestFrameTime(qint64 *timeUs) const override;
+    const LogNotes &mcpLogNotes() const override;
+    QString mcpLoadedFileName() const override;
+    bool mcpUnsavedFrames() const override;
+    int mcpSavedFrameCount() const override;
+    bool mcpLoadLog(const QString &path, int formatIndex, QString *error) override;
+    bool mcpSaveLog(const QString &path, int formatIndex, bool filtered, QString *savedPath,
+                    int *frameCount, QString *error) override;
+    DBCFile *mcpLoadDbc(const QString &path, int formatIndex, int bus, QString *error) override;
+    std::function<void()> mcpConfirmTransmit(const QString &what, std::function<void(bool)> answer) override;
     int normalRowHeight;
     bool isConnected;
     QPoint contextMenuPosition;
@@ -289,10 +328,9 @@ private:
     uint32_t getMessageIDFromPosition(QPoint pos);
     void copySelection();
     void handleSaveDecodedMethod(bool csv);
-    void saveDecodedTextFile(QString);
-    void saveDecodedTextFileAsColumns(QString);
     void addFrameToDisplay(CommFrame &, bool);
     void updateFileStatus();
+    void markFramesSaved();
     bool loadLogFile(const QString &filename, int fileType, const QString &displayName, bool reportFailure,
                      bool notesWritable = true);
     GitHubOrigin gitHubLogOrigin; //where the log shown came from or went to on GitHub, if it did

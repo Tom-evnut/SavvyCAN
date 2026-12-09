@@ -18,11 +18,10 @@ signals:
 public slots:
 
 private:
-    QBrush blackBrush, whiteBrush, redBrush, greenBrush, grayBrush;
+    
     QFont mainFont;
     QFontInfo* mainFontInfo;
     bool  mFadeInactive;
-    bool  mDarkMode;
 };
 
 #endif

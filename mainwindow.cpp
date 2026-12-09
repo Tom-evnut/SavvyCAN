@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "plottheme.h"
 #include "ui_mainwindow.h"
 #include "windowfit.h"
 #include "can_structs.h"
@@ -20,11 +21,20 @@
 #include "lognotesdialog.h"
 #include "lognotespanel.h"
 #include "markerpresetsdialog.h"
+#include "mcp/mcpserver.h"
+#include "mcp/mcpframetap.h"
+#include "mcp/mcptools.h"
+#include "mcp/mcpfiles.h"
+#include "mcp/mcpactivitywindow.h"
+#include "mcp/mcptransmit.h"
 #include "dashboard/dashimport.h"
 
 #include <QClipboard>
 #include <QInputDialog>
 #include <QTimer>
+#include <QMessageBox>
+#include <QPointer>
+#include <QPushButton>
 /*
 Some notes on things I'd like to put into the program but haven't put on github (yet)
 
@@ -45,6 +55,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    Utility::setSemanticTextColor(ui->lblContMsg, SemanticColor::Error); //"LOGGING" indicator
     //too tall for a laptop screen otherwise: let it scroll, buttons stay visible
     WindowFit::addScrollArea(this);
 #if QT_VERSION < QT_VERSION_CHECK( 6, 0, 0 )
@@ -59,6 +70,38 @@ MainWindow::MainWindow(QWidget *parent) :
     this->setWindowTitle("Savvy CAN V" + QString::number(VERSION) + " [Built " + QString(__DATE__) +"]");
 
     model = new CommFrameModel(this); // set parent to mainwindow to prevent canframemodel to change thread (might be done by setModel but just in case)
+
+    //AI agent access. The tap records live traffic for agents whether or not the server is running,
+    //so an agent that connects later can still see what has been happening.
+    mcpTap = new McpFrameTap(100000, this);
+    connect(CANConManager::getInstance(), &CANConManager::framesReceived, mcpTap,
+            [this](CANConnection *, const QVector<CommFrame> &frames) { mcpTap->addFrames(frames); });
+    mcpServer = new McpServer(this);
+    mcpFiles = new McpFileSandbox;
+    McpDispatcher &mcp = mcpServer->dispatcher();
+    mcp.setInstructions(mcpServerInstructions());
+    mcp.setControlRefusal(tr("This tool changes SavvyCAN, which the user has not allowed. They can allow it in "
+                             "Preferences > AI Agent Access (\"Also let agents change SavvyCAN\")."));
+    mcp.setTransmitRefusal(tr("This tool sends frames onto the bus, which the user has not allowed. They can allow it in "
+                              "Preferences > AI Agent Access (\"Also let agents send frames\")."));
+    mcpTransmit = new McpTransmitter(this);
+    registerMcpObserveTools(mcp, mcpTap, model, this, mcpTransmit);
+    registerMcpDbcTools(mcp, mcpTap, model);
+    registerMcpWaitTools(mcp, mcpTap);
+    registerMcpControlTools(mcp, this, model, mcpFiles);
+    registerMcpTransmitTools(mcp, this, mcpTransmit, mcpTap, model);
+    mcpActivity = new McpActivityWindow(this);
+    connect(mcpActivity, &McpActivityWindow::turnOffRequested, this, &MainWindow::turnOffMcp);
+    connect(mcpActivity, &McpActivityWindow::stopSendingRequested, mcpTransmit, &McpTransmitter::stopAll);
+    connect(mcpTransmit, &McpTransmitter::periodicChanged, this, [this]() { updateMcpStatus(); });
+    connect(mcpServer, &McpServer::toolCalled, this, [this](const McpCallRecord &call) {
+        mcpActivity->addCall(call);
+        lbMcpStatus.setToolTip(tr("AI agent access is on at %1\nLast call: %2 at %3%4\nClick to see what agents have done.")
+                                   .arg(mcpServer->url(), call.tool, QTime::currentTime().toString("HH:mm:ss"),
+                                        call.cancelled ? tr(" (cancelled)") : (call.ok ? QString() : tr(" (failed)"))));
+    });
+    lbMcpStatus.installEventFilter(this);
+    lbMcpStatus.setCursor(Qt::PointingHandCursor);
 
     QSortFilterProxyModel* proxyModel = new QSortFilterProxyModel;
     proxyModel->setSourceModel(model);
@@ -123,6 +166,7 @@ MainWindow::MainWindow(QWidget *parent) :
     actUndoMarker = nullptr;
     dbcHandler = DBCHandler::getReference();
     bDirty = false;
+    savedFrameCount = -1;
     inhibitFilterUpdate = false;
     rxFrames = 0;
     framesPerSec = 0;
@@ -250,6 +294,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->statusBar->insertWidget(0, &lbStatusConnected, 1);
     ui->statusBar->insertWidget(1, &lbStatusFilename, 1);
     ui->statusBar->insertWidget(2, &lbHelp, 1);
+    ui->statusBar->addPermanentWidget(&lbMcpStatus);
     //ui->statusBar->addWidget(&lbStatusDatabase);
     ui->lblRemoteConn->setVisible(false);
     ui->lineRemoteKey->setVisible(false);
@@ -329,6 +374,14 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(logNotesPanel, &LogNotesPanel::editRequested, this, &MainWindow::editLogNotes);
     connect(logNotesPanel, &LogNotesPanel::addMarkerRequested, this, &MainWindow::addLogMarker);
     connect(logNotesPanel, &LogNotesPanel::markerActivated, this, &MainWindow::goToLogTime);
+    //AI agent activity: in the File menu after Preferences, where agent access is set up
+    QAction *mcpActivityAction = new QAction(tr("AI Agent Activity..."), this);
+    connect(mcpActivityAction, &QAction::triggered, this, &MainWindow::showMcpActivity);
+    {
+        const QList<QAction *> acts = ui->menuFile->actions();
+        ui->menuFile->insertAction(acts.value(int(acts.indexOf(ui->actionPreferences)) + 1), mcpActivityAction);
+    }
+
     QAction *showNotesAction = logNotesPanel->toggleViewAction();
     showNotesAction->setText(tr("Show Log Notes Panel"));
     const QList<QAction *> fileActions = ui->menuFile->actions();
@@ -423,6 +476,10 @@ MainWindow::MainWindow(QWidget *parent) :
 MainWindow::~MainWindow()
 {
     updateTimer.stop();
+    if (mcpTransmit) mcpTransmit->stopAll();
+    if (mcpServer) mcpServer->stop();
+    delete mcpFiles;
+    mcpFiles = nullptr;
     frameSender->stopSending();
     killEmAll(); //Ride the lightning
     delete ui;
@@ -545,6 +602,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 {
+    if (obj == &lbMcpStatus && event->type() == QEvent::MouseButtonRelease)
+    {
+        showMcpActivity();
+        return true;
+    }
     // Space key on the ID filter list: toggle checkbox state for all selected items
     if (obj == ui->listFilters && event->type() == QEvent::KeyPress) {
         QKeyEvent *ke = static_cast<QKeyEvent*>(event);
@@ -731,10 +793,7 @@ void MainWindow::readUpdateableSettings()
 
     CSVAbsTime = settings.value("Main/CSVAbsTime", false).toBool();
 
-    if (settings.value("Main/FilterLabeling", false).toBool())
-        ui->listFilters->setMaximumWidth(250);
-    else
-        ui->listFilters->setMaximumWidth(175);
+    applyMcpSettings();
 
     bool showSendPanel = settings.value("Main/ShowSendPanel", true).toBool();
     ui->tableSimpleSender->setVisible(showSendPanel);
@@ -747,6 +806,373 @@ void MainWindow::readUpdateableSettings()
     updateFilterList();    
 }    
 
+
+//Start, restart or stop the MCP server to match Preferences. Leaves it alone if nothing changed,
+//so connected agents keep their sessions when some other setting is edited.
+void MainWindow::applyMcpSettings()
+{
+    QSettings settings;
+    const bool enabled = settings.value("Mcp/Enabled", false).toBool();
+    const quint16 port = settings.value("Mcp/Port", McpServer::DefaultPort).toUInt();
+    QString token = settings.value("Mcp/Token").toString();
+    if (token.isEmpty())
+    {
+        token = McpServer::generateToken();
+        settings.setValue("Mcp/Token", token);
+    }
+
+    const bool allowControl = settings.value("Mcp/AllowControl", false).toBool();
+    mcpServer->dispatcher().setControlAllowed(allowControl);
+    //sending needs the server on as well: turning the server off (or the kill switch) stops every periodic send
+    const bool allowTransmit = enabled && settings.value("Mcp/AllowTransmit", false).toBool();
+    bool allBuses;
+    QSet<int> buses;
+    if (!McpTransmitter::parseBuses(settings.value("Mcp/TransmitBuses", "all").toString(), &allBuses, &buses))
+    {
+        allBuses = false;
+        buses.clear();
+    }
+    mcpTransmit->setBuses(allBuses, buses);
+    mcpTransmit->setMaxPerSecond(settings.value("Mcp/TransmitRate", McpTransmitter::DefaultMaxPerSecond).toInt());
+    const bool confirmTransmit = settings.value("Mcp/ConfirmTransmit", true).toBool();
+    if (!allowTransmit || !confirmTransmit) mcpTransmitNoAsk = false; //"don't ask again" lasts until sending is turned off
+    mcpTransmit->setConfirm(confirmTransmit && !mcpTransmitNoAsk);
+    mcpTransmit->setAllowed(allowTransmit);
+    mcpServer->dispatcher().setTransmitAllowed(allowTransmit);
+    const QString mcpFolder = settings.value("Mcp/FileFolder", McpFileSandbox::defaultRoot()).toString();
+    if (enabled && mcpFolder == McpFileSandbox::defaultRoot()) QDir().mkpath(mcpFolder); //list_files works read-only too
+    mcpFiles->setRoot(mcpFolder);
+
+    if (!enabled)
+    {
+        mcpServer->stop();
+        mcpRunningToken.clear();
+    }
+    else if (!mcpServer->isRunning() || mcpServer->port() != port || mcpRunningToken != token)
+    {
+        mcpServer->start(port, token);
+        mcpRunningToken = token;
+    }
+
+    mcpStartFailed = enabled && !mcpServer->isRunning();
+    updateMcpStatus();
+}
+
+//The status bar label and the activity window's summary of what agents may do.
+void MainWindow::updateMcpStatus()
+{
+    QSettings settings;
+    const bool enabled = settings.value("Mcp/Enabled", false).toBool();
+    const quint16 port = settings.value("Mcp/Port", McpServer::DefaultPort).toUInt();
+    const bool allowControl = mcpServer->dispatcher().controlAllowed();
+    const bool allowTransmit = mcpServer->dispatcher().transmitAllowed();
+    const int periodic = mcpTransmit->periodic().size();
+
+    if (mcpServer->isRunning())
+    {
+        QString what = allowControl ? tr(" and agents may change SavvyCAN") : QString();
+        if (allowTransmit)
+        {
+            lbMcpStatus.setText(periodic ? tr("AI sending (%1 periodic)").arg(periodic) : tr("AI send on"));
+            Utility::setSemanticTextColor(&lbMcpStatus, SemanticColor::Error);
+            what += tr("\nAgents may send frames on buses %1, at most %2 per second%3")
+                        .arg(McpTransmitter::busesText(mcpTransmit->allBuses(), mcpTransmit->buses()))
+                        .arg(mcpTransmit->maxPerSecond())
+                        .arg(mcpTransmit->confirm() ? tr(", after you confirm each send") : QString());
+        }
+        else
+        {
+            lbMcpStatus.setText(allowControl ? tr("AI control on") : tr("AI access on"));
+            Utility::setSemanticTextColor(&lbMcpStatus, allowControl ? SemanticColor::Warning : SemanticColor::Success);
+        }
+        lbMcpStatus.setToolTip(tr("AI agent access is on at %1%2\nClick to see what agents have done.")
+                                   .arg(mcpServer->url(), what));
+        lbMcpStatus.setVisible(true);
+    }
+    else if (enabled && mcpStartFailed)
+    {
+        lbMcpStatus.setText(tr("AI access failed"));
+        Utility::setSemanticTextColor(&lbMcpStatus, SemanticColor::Error);
+        lbMcpStatus.setToolTip(tr("Could not start the MCP server on port %1: %2").arg(port).arg(mcpServer->errorString()));
+        lbMcpStatus.setVisible(true);
+    }
+    else
+    {
+        lbMcpStatus.setVisible(false);
+    }
+
+    QString state;
+    if (mcpServer->isRunning())
+        state = allowControl
+                    ? tr("Agents connected to %1 may observe and change SavvyCAN (filters, markers, clearing, loading and "
+                         "saving files in %2).").arg(mcpServer->url(), QDir::toNativeSeparators(mcpFiles->root()))
+                    : tr("Agents connected to %1 may observe SavvyCAN. They cannot change it.").arg(mcpServer->url());
+    else
+        state = tr("AI agent access is off. Turn it on in Preferences.");
+    if (mcpServer->isRunning() && allowTransmit)
+        state += " " + tr("They may send frames on buses %1, at most %2 per second%3.%4")
+                           .arg(McpTransmitter::busesText(mcpTransmit->allBuses(), mcpTransmit->buses()))
+                           .arg(mcpTransmit->maxPerSecond())
+                           .arg(mcpTransmit->confirm() ? tr(", after you confirm each send") : QString())
+                           .arg(periodic ? " " + tr("%n periodic send(s) running.", "", periodic) : QString());
+    mcpActivity->setServerState(state);
+    mcpActivity->setSending(periodic);
+}
+
+void MainWindow::showMcpActivity()
+{
+    raiseChildWindow(mcpActivity);
+}
+
+//The kill switch in the activity window: off at once, and stays off.
+void MainWindow::turnOffMcp()
+{
+    QSettings().setValue("Mcp/Enabled", false);
+    applyMcpSettings();
+}
+
+// ---------------------------------------------------------------- McpHost (AI agent control)
+
+//A non-modal question: the agent's request waits for the answer, the rest of SavvyCAN keeps running.
+std::function<void()> MainWindow::mcpConfirmTransmit(const QString &what, std::function<void(bool)> answer)
+{
+    constexpr int TimeoutSec = 60;
+    if (mcpTransmitNoAsk)
+    {
+        answer(true);
+        return nullptr;
+    }
+
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("AI Agent Wants to Send"),
+                                tr("An AI agent wants to %1").arg(what), QMessageBox::NoButton, this);
+    box->setInformativeText(tr("Frames sent onto a real bus can make a vehicle or machine act. "
+                               "Nothing is sent unless you allow it within %1 seconds.").arg(TimeoutSec));
+    QPushButton *btnSend = box->addButton(tr("Send"), QMessageBox::AcceptRole);
+    QPushButton *btnAlways = box->addButton(tr("Send, and Stop Asking"), QMessageBox::AcceptRole);
+    btnAlways->setToolTip(tr("Don't ask again until agent sending is turned off or SavvyCAN restarts."));
+    QPushButton *btnNo = box->addButton(tr("Don't Send"), QMessageBox::RejectRole);
+    box->setDefaultButton(btnNo);
+    box->setEscapeButton(btnNo);
+    box->setWindowModality(Qt::NonModal);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+
+    auto answered = std::make_shared<bool>(false);
+    auto finish = [answered, answer](bool ok) {
+        if (*answered) return;
+        *answered = true;
+        answer(ok);
+    };
+    connect(box, &QMessageBox::buttonClicked, box, [this, btnSend, btnAlways, finish](QAbstractButton *b) {
+        if (b == btnAlways)
+        {
+            mcpTransmitNoAsk = true;
+            mcpTransmit->setConfirm(false);
+            updateMcpStatus();
+        }
+        finish(b == btnSend || b == btnAlways);
+    });
+    connect(box, &QDialog::finished, box, [finish]() { finish(false); }); //closed some other way
+    QTimer::singleShot(TimeoutSec * 1000, box, [box, finish]() {
+        finish(false);
+        box->close();
+    });
+    box->show();
+    box->raise();
+    box->activateWindow();
+
+    QPointer<QMessageBox> guard(box);
+    return [guard, answered]() {
+        *answered = true;
+        if (guard) guard->close();
+    };
+}
+
+bool MainWindow::mcpCaptureRunning() const
+{
+    return allowCapture;
+}
+
+void MainWindow::mcpSetCapture(bool running)
+{
+    if (allowCapture != running) toggleCapture();
+}
+
+void MainWindow::mcpClearFrames()
+{
+    clearFrames();
+}
+
+void MainWindow::mcpSetInterpret(bool on)
+{
+    ui->cbInterpret->setChecked(on); //its toggled signal does the rest, as a click would
+}
+
+void MainWindow::mcpFiltersChanged()
+{
+    updateFilterList();
+    manageRowExpansion();
+}
+
+bool MainWindow::mcpNewestFrameTime(qint64 *timeUs) const
+{
+    const QVector<CommFrame> *all = model->getListReference();
+    if (all->isEmpty()) return false;
+    qint64 newest = std::numeric_limits<qint64>::min();
+    for (const CommFrame &frame : *all)
+        newest = qMax(newest, frame.timeStamp().seconds() * 1000000 + frame.timeStamp().microSeconds());
+    *timeUs = newest;
+    return true;
+}
+
+bool MainWindow::mcpAddMarker(qint64 timeUs, const QString &text, QString *error)
+{
+    if (model->getListReference()->isEmpty())
+    {
+        *error = tr("There are no frames in the main window to mark yet.");
+        return false;
+    }
+    addMarkerAt(timeUs, text, false);
+    return true;
+}
+
+const LogNotes &MainWindow::mcpLogNotes() const
+{
+    return logNotes;
+}
+
+QString MainWindow::mcpLoadedFileName() const
+{
+    return loadedFileName;
+}
+
+bool MainWindow::mcpUnsavedFrames() const
+{
+    return bDirty && model->totalFrameCount() > 0;
+}
+
+int MainWindow::mcpSavedFrameCount() const
+{
+    return savedFrameCount;
+}
+
+//Every frame in the main window is now in loadedFileName, as just saved or loaded.
+void MainWindow::markFramesSaved()
+{
+    bDirty = false;
+    savedFrameCount = model->totalFrameCount();
+}
+
+//As loadLogFile, but it never asks anything: an agent is waiting for the answer, not a person.
+bool MainWindow::mcpLoadLog(const QString &path, int formatIndex, QString *error)
+{
+    const QString name = QFileInfo(path).fileName();
+    if (formatIndex < 0)
+    {
+        *error = tr("Unknown file format");
+        return false;
+    }
+
+    QVector<CommFrame> loadedFrames;
+    FrameFileIO::setQuiet(true);
+    const bool ok = FrameFileIO::loadFrameFileAs(path, formatIndex, &loadedFrames);
+    FrameFileIO::setQuiet(false);
+    if (!ok)
+    {
+        if (loadedFrames.isEmpty())
+            *error = formatIndex == 0
+                         ? tr("Could not tell what kind of log %1 is. Give its format.").arg(name)
+                         : tr("No frames could be loaded from %1. Perhaps it isn't that format?").arg(name);
+        else
+            *error = tr("%1 stopped loading after %2 frames with an error. Perhaps it isn't that format? The main "
+                        "window was not changed.").arg(name).arg(loadedFrames.count());
+        return false;
+    }
+
+    disableAutoRowExpansion();
+    ui->canFramesView->scrollToTop();
+    model->clearFrames();
+    model->insertFrames(loadedFrames);
+    loadedFileName = name;
+    model->recalcOverwrite();
+    ui->lbNumFrames->setText(QString::number(model->rowCount()));
+    if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
+    markFramesSaved();
+
+    loadNotesOfLog(path, name, true);
+    updateFileStatus();
+    emit framesUpdated(-1);
+    return true;
+}
+
+//As saveLog, without its dialogs: the notes go with the log when it has any.
+bool MainWindow::mcpSaveLog(const QString &path, int formatIndex, bool filtered, QString *savedPath,
+                            int *frameCount, QString *error)
+{
+    if (formatIndex < 0)
+    {
+        *error = tr("Unknown file format");
+        return false;
+    }
+    const QVector<CommFrame> *frames = filtered ? model->getFilteredListReference() : model->getListReference();
+    if (frames->isEmpty())
+    {
+        *error = filtered ? tr("The filters hide every frame: nothing to save.") : tr("There are no frames to save.");
+        return false;
+    }
+
+    LogNotes notes = notesForSaving(frames, filtered);
+    const bool withNotes = notes.hasUserFields() || !notes.markers.isEmpty();
+
+    QString file = path;
+    if (!FrameFileIO::saveFrameFileAs(file, formatIndex, frames))
+    {
+        *error = tr("Could not write %1").arg(QFileInfo(file).fileName());
+        return false;
+    }
+    loadedFileName = QFileInfo(file).fileName();
+    notes.logFile = loadedFileName;
+    if (withNotes)
+    {
+        if (!FrameFileIO::saveLogNotes(file, formatIndex, notes))
+            *error = tr("The log was saved, but its notes couldn't be saved.");
+        LogNotesDialog::setLastNotes(notes);
+    }
+    logNotes = withNotes ? notes : LogNotes();
+    logNotesFile = file;
+    logNotesSource = loadedFileName;
+    if (!filtered) markFramesSaved();
+    updateLogNotesPanel();
+    updateFileStatus();
+
+    *savedPath = file;
+    *frameCount = int(frames->count());
+    return true;
+}
+
+DBCFile *MainWindow::mcpLoadDbc(const QString &path, int formatIndex, int bus, QString *error)
+{
+    DBCHandler *dbc = DBCHandler::getReference();
+    for (int i = 0; i < dbc->getFileCount(); i++)
+    {
+        if (QFileInfo(dbc->getFileByIdx(i)->getFullFilename()) == QFileInfo(path))
+        {
+            *error = tr("%1 is already loaded. Remove it in the DBC File Manager first to load it again.")
+                         .arg(QFileInfo(path).fileName());
+            return nullptr;
+        }
+    }
+
+    DBCFile *file = dbc->loadFileAs(path, formatIndex);
+    if (!file)
+    {
+        *error = tr("%1 could not be loaded. Is it a DBC file?").arg(QFileInfo(path).fileName());
+        return nullptr;
+    }
+    file->setAssocBus(bus);
+    if (dbcFileWindow) dbcFileWindow->addLoadedFile(file);
+    DBCSettingsUpdated();
+    return file;
+}
 
 void MainWindow::writeSettings()
 {
@@ -1203,7 +1629,7 @@ void MainWindow::setupSendToLatestGraphWindow()
             param.startBit = sig->startBit;
             param.stride = 1;
             param.graphName = sig->name;
-            param.lineColor = QColor(QRandomGenerator::global()->bounded(160), QRandomGenerator::global()->bounded(160), QRandomGenerator::global()->bounded(160));
+            param.lineColor = PlotTheme::randomSeriesColor();
             param.lineWidth = 1;
             param.fillColor = QColor(128, 128, 128, 0);
             param.mask = 0xFFFFFFFFFFFFFFFFull;
@@ -1580,6 +2006,7 @@ void MainWindow::clearFrames()
     CANConManager::getInstance()->resetTimeBasis();
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     bDirty = false;
+    savedFrameCount = -1;
     loadedFileName = "";
     //a new capture: what the user typed carries over, what described the old log doesn't
     logNotes = logNotes.userFields();
@@ -1620,6 +2047,7 @@ void MainWindow::handleCropLog()
     CANConManager::getInstance()->resetTimeBasis();
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     bDirty = true;
+    savedFrameCount = -1;
     emit framesUpdated(-2);
 }
 
@@ -1655,6 +2083,7 @@ void MainWindow::handleLoadFile()
         model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
+        markFramesSaved();
 
         loadNotesOfLog(fullPath, QFileInfo(fullPath).fileName(), true);
         updateFileStatus();
@@ -1731,6 +2160,7 @@ void MainWindow::handleSaveToGitHub()
 
     gitHubLogOrigin = dialog.origin();
     loadedFileName = gitHubLogOrigin.displayName();
+    markFramesSaved();
     if (withNotes) LogNotesDialog::setLastNotes(notes);
     logNotes = withNotes ? notes : LogNotes();
     logNotesFile.clear(); //the cached copy isn't written back to
@@ -1793,6 +2223,7 @@ bool MainWindow::loadLogFile(const QString &filename, int fileType, const QStrin
         model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
+        markFramesSaved();
 
         loadNotesOfLog(filename, displayName, notesWritable);
         updateFileStatus();
@@ -1923,6 +2354,7 @@ void MainWindow::saveLog(const QVector<CommFrame> *frames, bool filtered)
 
     if (!FrameFileIO::saveFrameFileWithProgress(path, filterIndex, frames)) return;
     loadedFileName = QFileInfo(path).fileName();
+    if (!filtered) markFramesSaved();
 
     notes.logFile = QFileInfo(path).fileName();
     if (withNotes)
@@ -2435,254 +2867,14 @@ void MainWindow::handleSaveDecodedMethod(bool csv)
             else filename += ".csv";
         }
 
-        if(csv)
-            saveDecodedTextFileAsColumns(filename);
+        const auto &frames = *model->getFilteredListReference();
+        if (csv)
+            FrameFileIO::saveDecodedCSVFile(filename, frames, *dbcHandler, CSVAbsTime);
         else
-            saveDecodedTextFile(filename);
+            FrameFileIO::saveDecodedTextFile(filename, frames, *dbcHandler);
 
         settings.setValue("FileIO/LoadSaveDirectory", dialog.directory().path());
     }
-}
-
-void MainWindow::saveDecodedTextFileAsColumns(QString filename)
-{
-    QFile *outFile = new QFile(filename);
-    const QVector<CommFrame> *frames = model->getFilteredListReference();
-
-    //const unsigned char *data;
-    int dataLen;
-    const CommFrame *frame;
-
-    if (!outFile->open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-/*
-Time: 205.173000   ID: 0x20E Std Bus: 0 Len: 8
-Data Bytes: 88 10 00 13 BB 00 06 00
-    SignalName	Value
-*/
-    QList<QPair<uint32_t, int>> msgsAndColumns;
-    int columnsAdded = 0;
-    int dataStartCol = 0;
-
-    QString builderString;
-    if (CSVAbsTime)
-    {
-        builderString += tr("Year") + "," + tr("Month") + "," + tr("Day") + "," + tr("Hour") + "," + tr("Minute") + "," + tr("Second") + "," + tr("Ms") + ",";
-        dataStartCol += 7;
-    }
-    else
-    {
-        //time
-        builderString += tr("Time") + ",";
-        dataStartCol++;
-    }
-    //id
-    builderString += tr("ID") + ",";
-    dataStartCol++;
-    //if (frame->hasExtendedFrameFormat()) builderString += tr(" Ext ");
-    //else builderString += tr(" Std ");
-    //bus
-    builderString += tr("Bus") + ",";
-    dataStartCol++;
-    //len
-    builderString += tr("DataLen") + ",";
-    dataStartCol++;
-
-    columnsAdded = dataStartCol;
-
-    //loop through all the frames and the message data therein
-    for (int c = 0; c < frames->count(); c++)
-    {
-        frame = &frames->at(c);
-        //data = reinterpret_cast<const unsigned char *>(frame->payload().constData());
-        dataLen = frame->payload().length();
-
-        //add all column names
-        if (dbcHandler != nullptr)
-        {            
-            DBC_MESSAGE *msg = dbcHandler->findMessage(*frame);
-            if (msg != nullptr)
-            {                
-                QList<DBC_SIGNAL *> sigs = msg->sigHandler->getSignalsAsList();
-                bool found = false;
-                for (int j = 0; j < msg->sigHandler->getCount(); j++)
-                {
-                    if(j==0)
-                    {
-                        for(int m = 0; m < msgsAndColumns.count(); m++)
-                        {
-                            if(msgsAndColumns[m].first == msg->ID)
-                                found = true;
-                        }
-                        if(found == false)
-                            msgsAndColumns.append(QPair<uint32_t,int>(msg->ID, columnsAdded));
-                    }
-
-                    if(found == false)
-                    {
-                        QString temp;
-                        if (sigs[j]->processAsText(*frame, temp))
-                        {
-                            builderString.append(sigs[j]->name);
-                            builderString.append(",");
-                            columnsAdded++;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    //add EOL
-    builderString += "\n";
-    //write out the header row
-    outFile->write(builderString.toUtf8());
-
-        //builderString = tr("Data Bytes: ");
-        //for (int temp = 0; temp < dataLen; temp++)
-        //{
-        //    builderString += Utility::formatNumber(data[temp]) + " ";
-        //}
-        //builderString += "\n";
-        //outFile->write(builderString.toUtf8());
-
-    int dataColumnsAdded = 0;
-    builderString = "";
-    for (int c = 0; c < frames->count(); c++)
-    {
-        dataColumnsAdded = 0;
-        frame = &frames->at(c);
-        //data = reinterpret_cast<const unsigned char *>(frame->payload().constData());
-        dataLen = frame->payload().length();
-
-        QString builderString;
-        if (CSVAbsTime)
-        {
-            QDateTime dt = QDateTime::fromMSecsSinceEpoch(frame->timeStamp().microSeconds() / 1000);
-            builderString += QString::number(dt.date().year()) + "," + QString::number(dt.date().month()) + ",";
-            builderString += QString::number(dt.date().day()) + "," + QString::number(dt.time().hour()) + ",";
-            builderString += QString::number(dt.time().minute()) + "," + QString::number(dt.time().second()) + ",";
-            builderString += QString::number(dt.time().msec()) + ",";
-            dataColumnsAdded += 7;
-        }
-        else {
-            builderString += QString::number((frame->timeStamp().microSeconds() / 1000000.0), 'f', 6) + ",";
-            dataColumnsAdded++;
-        }
-        //id
-        builderString += Utility::formatCANID(frame->frameId(), frame->hasExtendedFrameFormat()) + ",";
-        dataColumnsAdded++;
-        //if (frame->hasExtendedFrameFormat()) builderString += tr(" Ext ");
-        //else builderString += tr(" Std ");
-        //bus
-        builderString += QString::number(frame->getBus()) + ",";
-        dataColumnsAdded++;
-        //len
-        builderString += QString::number(dataLen) + ",";
-        dataColumnsAdded++;
-
-        if (dbcHandler != nullptr)
-        {
-            DBC_MESSAGE *msg = dbcHandler->findMessage(*frame);
-            if (msg != nullptr)
-            {
-                QList<DBC_SIGNAL *> sigs = msg->sigHandler->getSignalsAsList();
-                for (int j = 0; j < msg->sigHandler->getCount(); j++)
-                {
-                    if(j==0)
-                    {
-                        for(int i = 0; i<msgsAndColumns.count(); i++)
-                        {
-                            if(msgsAndColumns[i].first == msg->ID)
-                            {
-                                int startCol = msgsAndColumns[i].second;
-                                while(dataColumnsAdded < startCol)
-                                {
-                                    builderString += ",";
-                                    dataColumnsAdded++;
-                                }
-                            }
-                        }
-                    }
-
-                    QString temp;
-                    if (sigs[j]->processAsText(*frame, temp))
-                    {
-                        builderString.append(temp);
-                        builderString.append(",");
-                        dataColumnsAdded++;
-                    }
-                }
-            }
-            builderString.append("\n");
-            outFile->write(builderString.toUtf8());
-        }
-    }
-    outFile->close();
-}
-
-void MainWindow::saveDecodedTextFile(QString filename)
-{
-    QFile *outFile = new QFile(filename);
-    const QVector<CommFrame> *frames = model->getFilteredListReference();
-
-    const unsigned char *data;
-    int dataLen;
-    const CommFrame *frame;
-
-    if (!outFile->open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-/*
-Time: 205.173000   ID: 0x20E Std Bus: 0 Len: 8
-Data Bytes: 88 10 00 13 BB 00 06 00
-    SignalName	Value
-*/
-    for (int c = 0; c < frames->count(); c++)
-    {
-        frame = &frames->at(c);
-        data = reinterpret_cast<const unsigned char *>(frame->payload().constData());
-        dataLen = frame->payload().length();
-
-        QString builderString;
-        builderString += tr("Time: ") + QString::number((frame->timeStamp().microSeconds() / 1000000.0), 'f', 6);
-        builderString += tr("    ID: ") + Utility::formatCANID(frame->frameId(), frame->hasExtendedFrameFormat());
-        if (frame->hasExtendedFrameFormat()) builderString += tr(" Ext ");
-        else builderString += tr(" Std ");
-        builderString += tr("Bus: ") + QString::number(frame->getBus());
-        builderString += " Len: " + QString::number(dataLen) + "\n";
-        outFile->write(builderString.toUtf8());
-
-        builderString = tr("Data Bytes: ");
-        for (int temp = 0; temp < dataLen; temp++)
-        {
-            builderString += Utility::formatNumber(data[temp]) + " ";
-        }
-        builderString += "\n";
-        outFile->write(builderString.toUtf8());
-
-        builderString = "";
-        if (dbcHandler != nullptr)
-        {
-            DBC_MESSAGE *msg = dbcHandler->findMessage(*frame);
-            if (msg != nullptr)
-            {
-                QList<DBC_SIGNAL *> sigs = msg->sigHandler->getSignalsAsList();
-                for (int j = 0; j < msg->sigHandler->getCount(); j++)
-                {
-
-                    QString temp;
-                    if (sigs[j]->processAsText(*frame, temp))
-                    {
-                        builderString.append("\t" + temp);
-                        builderString.append("\n");
-                    }
-                }
-            }
-            builderString.append("\n");
-            outFile->write(builderString.toUtf8());
-        }
-    }
-    outFile->close();
 }
 
 void MainWindow::toggleCapture()
