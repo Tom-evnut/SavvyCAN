@@ -165,6 +165,15 @@ On 2026-12-07 collin80 merged `fork-ci` (as of `df97a2d`, #58) into `QT6WIP` (`6
 The table at the top now lists only what came after `df97a2d`: the time scrubber (#59), derived chains (#60) and
 graph click forwarding (#61). Branch rows that were "not offered yet" are marked as in `QT6WIP` via `66918ea`.
 
+Two fixes the unit tests needed, offered upstream too:
+- **`unit_tests/CMakeLists.txt`:** upstream's merge of `fork-ci` left `TestDbcMessageEditor` and `TestPlotTheme` with
+  empty `target_link_libraries()` (no Qt headers found) and a conflict marker line in `TestDashboard`'s link list.
+- **DBC message editor:** closing it while a line edit had focus ran that edit's handler after `ui` was deleted
+  (`QDialog`'s destructor hides the dialog after `~DBCMessageEditor()`), a heap use after free that
+  `TestDbcMessageEditor` found under AddressSanitizer. The destructor blocks the child widgets' signals first.
+- **Checked:** all unit tests under AddressSanitizer and UBSan, and the Release app build, in the
+  `savvycan-test:qt6.10` image.
+
 ### 2026-12-08: dashboard graph clicks reach graph and flow windows (`dashboard-click-forward`)
 
 A roadmap follow-up. A click on a dashboard graph selected the frame in the main frame list, but graph windows and
