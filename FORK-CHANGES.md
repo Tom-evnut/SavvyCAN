@@ -14,6 +14,7 @@ fixes, the loader and saver fixes, this file and the README notice.
 | Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
 | Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | not offered yet |
 | A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward`, merged as `8567d82` (#61) | not offered yet |
+| Dashboard for a technician: `--dashboard`, `--technician` (locked, only the dashboard) and `--fullscreen` start-up options; Start/Stop Logging and a connection bar on the dashboard; Options > Keep Up While Hidden | `technician-mode` | open: collin80/SavvyCAN#1197 |
 | This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -152,6 +153,21 @@ LilyGO T-2CAN-FD hardware.
 
 ## Change log
 
+### 2026-12-09: A dashboard for a technician (`technician-mode`)
+
+- **Start Logging / Stop Logging** on the dashboard toolbar: the main window's continuous logging, with its file
+  dialog and its notes dialogs. The bar under the toolbar shows the file being written.
+- **A connection bar** under the toolbar: each adapter, whether it is connected, and its buses with their bit rates,
+  with **Connect** / **Disconnect**. It uses the connections saved in the Connection window, which are set up
+  once; disconnecting keeps the saved set, and a saved set that can't be loaded counts as none.
+- **Start-up options:** `--dashboard <file.sdash>` opens that dashboard; `--technician` shows only the dashboard,
+  locked (New, Open, Save, Add, Edit Layout, Signals, Derived, Triggers and Paste Layout hidden, Esc doesn't close
+  it), and closing it ends the program; `--fullscreen` shows it full screen. In technician mode the saved
+  connections are made at the start and saved on exit, whatever Settings > Save/Restore CAN bus connections says.
+- **Options > Keep Up While Hidden** (on by default): the dashboard keeps decoding frames while its window is
+  closed or minimised, without drawing, so showing it again no longer rebuilds everything from the whole frame
+  list (which froze the window for a long time in a long capture). Off gives the old behaviour.
+
 ### 2026-12-09: upstream `QT6WIP` merged into `fork-ci` (`sync-upstream-qt6wip`)
 
 On 2026-12-07 collin80 merged `fork-ci` (as of `df97a2d`, #58) into `QT6WIP` (`66918ea`) and released it as version
@@ -183,6 +199,7 @@ once, when the flow view is made: before, the connections were attempted each ti
 box says. A review it starts holds until Live.
 - **Checked:** the Release app build, and all unit tests, in the `savvycan-test:qt6.10` image. MainWindow has no
   unit tests; not yet tried in the running app.
+
 ### 2026-12-08: derived signals that use other derived signals (`derived-chains`)
 
 A roadmap follow-up: a formula could only use DBC signals, so `Energy` couldn't be worked out from `Power`.
