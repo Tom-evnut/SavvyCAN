@@ -1,56 +1,20 @@
 # Changes in this fork (`fork-ci`)
 
-`fork-ci` follows [collin80/SavvyCAN](https://github.com/collin80/SavvyCAN) `QT6WIP` (synced at `e56f5a3`,
-2026-10-29). On 2026-10-28 collin80 merged `fork-ci` itself into `QT6WIP` (`4fb1746`, taking `fork-ci` as of
-`6411223`), so upstream now has everything this file lists up to then: the CAN FD series, GitHub repos, log notes,
-the OBD-II Poller, FlexRay, the loader and saver fixes and the fork CI workflow. He then removed this file and the
-README notice again (`e56f5a3`); they stay on `fork-ci` only.
+`fork-ci` follows [collin80/SavvyCAN](https://github.com/collin80/SavvyCAN) `QT6WIP` (synced at `34c026b`,
+2026-12-09). collin80 has merged `fork-ci` itself into `QT6WIP` twice: on 2026-10-28 (`4fb1746`, taking `fork-ci` as
+of `6411223`) and on 2026-12-07 (`66918ea`, taking `fork-ci` as of `df97a2d`, released as version 245). So upstream
+has everything this file lists up to `df97a2d`: the CAN FD series, GitHub repos, log notes, the OBD-II Poller and
+its car test fixes, FlexRay and the slot×cycle matrix, the signal dashboard up to phase 9, the GVRET timestamp
+fixes, the loader and saver fixes, this file and the README notice.
 
 `fork-ci` only adds what isn't upstream yet:
 
 | Change | Branch | Upstream |
 |---|---|---|
-| OBD-II Poller after the first car test: polls from its own thread (no more stalls behind a busy GUI); a bitmap answer that comes after discovery's wait is still followed; supported-PID answers in the generated DBC | `obd2-car-fixes` | not offered yet |
-| Connections can't be removed while another thread sends on them (lock on the connection list) | `obd2-car-fixes` | not offered yet |
-| FlexRay capture, phase 2: the cycle count is a first-class field (Slot and Cycle columns in the frame list) instead of payload byte 0; the stored payload is the true FlexRay payload, while DBC decoding still multiplexes on the cycle | `flexray-phase2-model` | not offered yet |
-| Preferences dialog fits small screens: settings in a scroll area, Close button always visible, size capped to the screen | `fix-settings-dialog-size` | not offered yet |
-| Every window fits the screen it opens on: size capped and kept on screen each time it is shown (saved sizes from a bigger monitor too); the six windows too tall for a laptop scroll, with their buttons kept visible | `fix-window-sizing` | not offered yet |
-| Preferences dialog: F1 help works after the dialog has been closed and reopened, and other key releases are no longer swallowed | `fix-settings-f1-help` | not offered yet |
-| qmake build (`SavvyCAN.pro`) links on Linux again: no stray Windows OpenGL library, and the handler factory, crop log and search window sources it was missing | `fix-qmake-link` | not offered yet |
-| Signal dashboard, phase 1: RE Tools > Dashboard shows DBC signals as large values on a grid, saved to `.sdash` files | `dashboard-phase1`, merged into `fork-ci` as `14f7548` (#23) | not offered yet |
-| Signal dashboard, phase 2: gauges, bars and indicator lamps, colour zones, needles that ease to new values, Duplicate, change a widget's type | `dashboard-phase2-widgets`, merged as `ee40d22` (#25) | not offered yet |
-| Signal dashboard, phase 3: live graphs, pages, drag-and-drop layout editing, a Signals panel to drag from, full screen | `dashboard-phase3-layout`, merged as `931cae0` (#26) | not offered yet |
-| Signal dashboard, phase 4: its own Dashboard menu, derived signals (formulas), log review at the time cursor, fast updates, statistic and table widgets | `dashboard-phase4`, merged as `a3432ca` (#27) | not offered yet |
-| Signal dashboard, phase 5a: a DTC list of the trouble codes in OBD-II (Mode 03/07/0A) and UDS (19 02) replies, with descriptions from a CSV | `dashboard-phase5a-dtc`, merged as `1a2cfa7` (#29) | not offered yet |
-| Signal dashboard, phase 5b: triggers (a formula or a DTC appearing) that alert, flash, mark the log, switch page, snapshot or start/stop logging; an event log; Find in Log | `dashboard-phase5b-triggers`, merged as `cf8aff3` (#30) | not offered yet |
-| OBD-II Poller reads trouble codes: Mode 03/07/0A (read-only) once or while polling, in a new DTCs tab; still never clears them | `obd2-dtc-polling`, merged as `43c5a5b` (#31) | not offered yet |
-| OBD-II Poller reads UDS trouble codes: ReadDTCInformation (19 02) from UDS ECUs the user lists, in the DTCs tab (normal addressing) | `obd2-uds-dtcs`, merged as `85e2b7c` (#32) | not offered yet |
-| Signal dashboard, phase 6a: raw message (bit grid with fading changes and the DBC's signals), message rate (with "missing") and bit flags widgets; a "message missing" trigger | `dashboard-phase6a-re`, merged as `3f28a31` (#33) | not offered yet |
-| Signal dashboard, phase 6b: cell grid (signals by pattern, min/max/avg/spread), XY plot with a fading trail, state timeline, histogram | `dashboard-phase6b-analysis`, merged as `2e49396` (#34) | not offered yet |
-| Signal dashboard, phase 6c: label widget, sparkline under a value, up to three needles on a gauge, compass | `dashboard-phase6c-polish`, merged as `1531618` (#35) | not offered yet |
-| Signal dashboard, phase 5e: J1939 DM1/DM2 and KWP2000 (18) trouble codes in the DTC list, with the J1939 transport protocol and a stale DM1 | `dashboard-phase5e-j1939-kwp`, merged as `036f652` (#36) | not offered yet |
-| OBD-II Poller clears trouble codes (dashboard phase 5f): Clear Codes in ECU... sends Mode 04 or UDS 14 FF FF FF to one ECU after a confirmation; the dashboard's DTC list opens it for a code's ECU | `obd2-dtc-clear`, merged as `df1d038` (#37) | not offered yet |
-| DBC signal encoder (dashboard phase 7a): writes signal values into a payload, the inverse of decoding; Intel float signals now decode right in graphs and gauges; signal attribute values (such as `GenSigStartValue`) load | `dbc-signal-encoder`, merged as `a9d26b1` (#39) | not offered yet |
-| DBC editor: deleting a signal or message deletes it (it was released with `free()` although made with `new`) and leaves nothing pointing at it | `dbc-handler-delete-fix`, merged as `105f8fd` (#42) | not offered yet |
-| Send Frames: double-click a row's MsgName to set its data by DBC signal value (multiplexed signals included) | `sender-signal-values`, merged as `0c1ba44` (#44) | not offered yet |
-| Signal dashboard, phase 7b: buttons and toggles that send a DBC signal's value, behind an Arm Controls switch, with confirmations, rate limits and every frame in the event log | `dashboard-phase7b-controls`, merged as `f263cbf` (#40) | not offered yet |
-| Signal dashboard, phase 7c: sliders and number boxes that send a value (once when let go, or while held), and a keep-alive that sends a message every N ms | `dashboard-phase7c-values`, merged as `de68944` (#41) | not offered yet |
-| Dashboard keep-alive rolling counter: a signal's value `counter` goes up one step with each frame sent | `keepalive-counter`, merged as `2b3fc1b` (#43) | not offered yet |
-| Signal dashboard, phase 8: layouts written by AI: the `.sdash` format written down (spec, JSON Schema, examples), Copy Signal List for AI, and Paste Layout, a forgiving import that repairs and reports before applying | `dashboard-ai-layouts`, merged as `5ef4589` (#45) | not offered yet |
-| Dashboard clock steady against bad timestamps: a lone far-off frame (garbled serial data) doesn't move it, sent frames never jump it, and an adapter clock jump during a capture is taken out instead of blanking graphs and firing Message Missing | `dashboard-clock-fix`, merged as `61ca3d0` (#47) | not offered yet |
-| GVRET timestamps: the device's 32-bit clock carried on through its 71.6-minute wrap, the time offset in 64 bits (it overflowed when a device had been on for over 36 minutes), garbled timestamps stamped on arrival, and a device clock that jumps or starts again followed within half a second | `gvret-timestamps`, merged as `99e811b` (#50) | not offered yet |
-| GVRET time sync guard: only the time sync reply asked for when connecting (within 2 s) is taken; one misread from frame data after a garbled stream is ignored instead of moving the device's time | `gvret-sync-guard`, merged as `864949a` (#57) | not offered yet |
-| FlexRay slot×cycle matrix: a grid of FlexRay slots against cycle counts for reverse engineering: a snapshot grid (P1), activity and multiplexing (P2), then live updates, click-to-filter, a graph and CSV export (P3); analysis only, it sends nothing | `claude/flexray-slot-cycle-matrix-7beb43` merged as `c43fa6f` (#17), `claude/flexray-matrix-p2` as `6927953` (#18), `claude/flexray-matrix-p3-8d3d42` as `29184ab` (#52) | not offered yet |
-| Signal dashboard, phase 9a: the dashboard follows the OBD-II Poller: DTC lists read the UDS ECUs listed in the poller (on its bus, not saved, shown in DTC Settings) and say when their filter or DTC Settings hides what the poller reads | `dashboard-poller-link` (#46), merged as `e4603ad` (#55) | not offered yet |
-| Signal dashboard, phase 9b: Read DTCs from the dashboard: the DTC list's right-click menu and empty-list links have the OBD-II Poller read the codes now or every 5 s (finding the ECUs first); the poller sends | `dashboard-read-dtcs` (#48), merged as `e4603ad` (#55) | not offered yet |
-| Signal dashboard, phase 9c: the poll set in the `.sdash` (`obd2` key): offered in a bar when the file opens (Start Polling, Load Only, Add to Current Poll / Replace), an opt-in "always start" kept on this computer only, a polling line with Stop, a poll the dashboard started stops when it closes; Options > OBD-II Polling... | `dashboard-poll-set` (#49), merged as `e4603ad` (#55) | not offered yet |
-| Signal dashboard, phase 9d: hints when the dashboard's OBD-II PIDs aren't polled ("not polled" tags, a count with Poll Them), a poll set worked out from the PID signals (offered for files without one, never written unless saved; From Layout in Options > OBD-II Polling...), "nothing is asking for trouble codes" in DTC lists and the Triggers dialog | `dashboard-poll-hints` (#51), merged as `e4603ad` (#55) | not offered yet |
-| Signal dashboard, phase 9e: poll sets written by an AI: Copy Signal List for AI tells it how to add `obd2` when an OBD DBC is loaded (an example from that DBC); Paste Layout reads `"pids"` and `"dtcSeconds"` shorthands, drops `onOpen` values other than ask/off, and joins a pasted poll set to the dashboard's on Add | `dashboard-poll-ai` (#53), merged as `e4603ad` (#55) | not offered yet |
-| Signal dashboard, phase 9f: Make DBC from the dashboard: when its OBD-II signals name a DBC file that isn't loaded, the bar offers Make DBC..., which has the OBD-II Poller write it for the ECUs the signals name and load it (writes a file, sends nothing) | `dashboard-make-obd-dbc` (#54), merged as `e4603ad` (#55) | not offered yet |
 | Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
 | Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | not offered yet |
-| A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward` | not offered yet |
-| This file and the README notice | `fork-ci` only | removed upstream (`e56f5a3`) |
+| A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward`, merged as `8567d82` (#61) | not offered yet |
+| This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
 *Fork Build (Linux + Windows)* runs under **Actions**.
@@ -125,7 +89,7 @@ Everything here is in upstream `QT6WIP`.
 | `github-shared-repos` | `fork-ci` | One GitHub repo list for logs and DBC files | in `QT6WIP` via `4fb1746` |
 | `github-polish` | `fork-ci` | SavvyCAN GitHub App built in, Choose Repos..., EV-CANlogs preloaded | in `QT6WIP` via `4fb1746` |
 | `log-notes` | `fork-ci` | Log notes: format, native CSV block, `.notes.md` file | in `QT6WIP` via `4fb1746` |
-| `obd2-car-fixes` | `fork-ci` | OBD-II poller in its own thread, targetted frames, connection list lock; bitmap PIDs in the DBC | not offered yet |
+| `obd2-car-fixes` | `fork-ci` | OBD-II poller in its own thread, targetted frames, connection list lock; bitmap PIDs in the DBC | in `QT6WIP` via `66918ea` |
 | `obd2-phase4-dbc` | `fork-ci` | OBD-II DBC, Graph Polled PIDs, clock warning; graph and DBC fixes; `TestObd2Dbc` | in `QT6WIP` via `4fb1746` |
 | `obd2-phase3-window` | `fork-ci` | OBD-II Poller window, help page, `TestObd2Window` | in `QT6WIP` via `4fb1746` |
 | `obd2-phase2-poller` | `fork-ci` | OBD-II poll engine `Obd2Poller`, `TestObd2Poller` | in `QT6WIP` via `4fb1746` |
@@ -142,7 +106,7 @@ Everything here is in upstream `QT6WIP`.
 | `log-notes-presets` | `fork-ci` | Marker presets: prepared marker texts with a key each, Next and Undo keys, panel buttons | in `QT6WIP` via `4fb1746` |
 | `flexray-pico` | `fork-ci` | FlexRay frames, the pico-flexray connection, and FlexRay sending via the firmware injector | in `QT6WIP` via `4fb1746` |
 | `flexray-phase1-capture` | `flexray-pico` | Device timestamps, null frames, FlexRay header details (roadmap phase 1) | in `QT6WIP` via `4fb1746` |
-| `flexray-phase2-model` | `fork-ci` | FlexRay cycle count a first-class field (not payload byte 0), Slot/Cycle columns, DBC decode via `flexRayDecodePayload()` (roadmap phase 2) | not offered yet |
+| `flexray-phase2-model` | `fork-ci` | FlexRay cycle count a first-class field (not payload byte 0), Slot/Cycle columns, DBC decode via `flexRayDecodePayload()` (roadmap phase 2) | in `QT6WIP` via `66918ea` |
 | `fork-ci` | upstream `QT6WIP` | Upstream plus the changes that aren't merged yet, this file and the README notice | - |
 
 ## Other pull requests `fork-ci` carried
@@ -187,6 +151,19 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-09: upstream `QT6WIP` merged into `fork-ci` (`sync-upstream-qt6wip`)
+
+On 2026-12-07 collin80 merged `fork-ci` (as of `df97a2d`, #58) into `QT6WIP` (`66918ea`) and released it as version
+245. This merges `QT6WIP` back (at `34c026b`), with no conflicts. It brings in what upstream added meanwhile:
+- the MCP server, so AI agents can watch SavvyCAN and, with their own permission and limits, send frames;
+- colours that follow the light or dark theme (QCustomPlot graphs, DBC messages, bit grids, the script editor);
+- the CANsub plugin in the Windows and Linux builds, and device scanning off the UI thread;
+- the frame list announcing new rows instead of resetting every 250 ms, and per-ID filter counts updating live;
+- UDS firmware uploader fixes, and the pull requests merged from #1174 to #1192.
+
+The table at the top now lists only what came after `df97a2d`: the time scrubber (#59), derived chains (#60) and
+graph click forwarding (#61). Branch rows that were "not offered yet" are marked as in `QT6WIP` via `66918ea`.
 
 ### 2026-12-08: dashboard graph clicks reach graph and flow windows (`dashboard-click-forward`)
 
