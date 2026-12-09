@@ -29,6 +29,7 @@
 */
 
 #include "jsedit.h"
+#include "utility.h"
 
 #include <QtGui>
 
@@ -42,7 +43,9 @@ class JSHighlighter : public QSyntaxHighlighter
 {
 public:
     JSHighlighter(QTextDocument *parent = 0);
-    void setColor(JSEdit::ColorComponent component, const QColor &color);
+    //Set several colors at once; only re-highlights if something actually changed
+    void setColors(const QHash<JSEdit::ColorComponent, QColor> &colors);
+    QColor color(JSEdit::ColorComponent component) const { return m_colors.value(component); }
     void mark(const QString &str, Qt::CaseSensitivity caseSensitivity);
 
     QStringList keywords() const;
@@ -274,10 +277,53 @@ JSHighlighter::JSHighlighter(QTextDocument *parent)
     m_customIds << "sendUDS";
 }
 
-void JSHighlighter::setColor(JSEdit::ColorComponent component, const QColor &color)
+void JSHighlighter::setColors(const QHash<JSEdit::ColorComponent, QColor> &colors)
 {
-    m_colors[component] = color;
-    rehighlight();
+    bool changed = false;
+    for (auto it = colors.constBegin(); it != colors.constEnd(); ++it)
+    {
+        if (m_colors.value(it.key()) != it.value())
+        {
+            m_colors[it.key()] = it.value();
+            changed = true;
+        }
+    }
+    if (changed) rehighlight();
+}
+
+// If a regex literal starts at text[pos] ('/'), return the index just past its end (including any
+// flags), otherwise -1. Handles escapes and '/' inside character classes. Regex literals can't span lines.
+static int findRegexEnd(const QString &text, int pos)
+{
+    bool inClass = false;
+    int j = pos + 1;
+    while (j < text.length()) {
+        const QChar c = text.at(j);
+        if (c == '\\') {
+            j += 2;
+            continue;
+        }
+        if (c == '[') {
+            inClass = true;
+        } else if (c == ']') {
+            inClass = false;
+        } else if (c == '/' && !inClass) {
+            if (j == pos + 1) return -1; // "//" is a comment, not an empty regex
+            ++j;
+            while (j < text.length() && text.at(j).isLetter()) ++j; // flags
+            return j;
+        }
+        ++j;
+    }
+    return -1;
+}
+
+// Keywords after which an expression (and therefore a regex literal) can start
+static bool keywordAllowsRegex(const QString &token)
+{
+    static const QSet<QString> words = {"return", "typeof", "case", "do", "else", "in", "instanceof", "new",
+                                        "delete", "void", "throw", "yield", "await", "of"};
+    return words.contains(token);
 }
 
 void JSHighlighter::highlightBlock(const QString &text)
@@ -306,6 +352,10 @@ void JSHighlighter::highlightBlock(const QString &text)
 
     int start = 0;
     int i = 0;
+    //A '/' is the start of a regex literal only where an operand is expected; after an identifier,
+    //number, string, ')' or ']' it is division. (Treating every '/' as a regex used to swallow the
+    //rest of the line, e.g. the keywords in "x = a / 2; if (x) return x;".)
+    bool regexAllowed = true;
     while (i <= text.length()) {
         QChar ch = (i < text.length()) ? text.at(i) : QChar();
         QChar next = (i < text.length() - 1) ? text.at(i + 1) : QChar();
@@ -314,7 +364,9 @@ void JSHighlighter::highlightBlock(const QString &text)
 
         case Start:
             start = i;
-            if (ch.isSpace()) {
+            if (i >= text.length()) {
+                ++i; // end of line
+            } else if (ch.isSpace()) {
                 ++i;
             } else if (ch == '0' && (next == 'x' || next == 'X')) {
                 ++i;
@@ -323,10 +375,10 @@ void JSHighlighter::highlightBlock(const QString &text)
             } else if (ch.isDigit()) {
                 ++i;
                 state = Number;
-            } else if (ch.isLetter() || ch == '_') {
+            } else if (ch.isLetter() || ch == '_' || ch == '$') {
                 ++i;
                 state = Identifier;
-            } else if (ch == '\'' || ch == '\"') {
+            } else if (ch == '\'' || ch == '\"' || ch == '`') {
                 ++i;
                 state = String;
             } else if (ch == '/' && next == '*') {
@@ -336,12 +388,15 @@ void JSHighlighter::highlightBlock(const QString &text)
             } else if (ch == '/' && next == '/') {
                 i = text.length();
                 setFormat(start, text.length(), m_colors[JSEdit::Comment]);
-            } else if (ch == '/' && next != '*') {
-                ++i;
-                state = Regex;
+            } else if (ch == '/' && regexAllowed && findRegexEnd(text, i) > 0) {
+                i = findRegexEnd(text, i);
+                setFormat(start, i - start, m_colors[JSEdit::String]);
+                regexAllowed = false;
             } else {
                 if (!QString("(){}[]").contains(ch))
                     setFormat(start, 1, m_colors[JSEdit::Operator]);
+                // after a closing bracket comes an operator; after anything else an operand
+                regexAllowed = (ch != ')' && ch != ']');
                 if (ch =='{' || ch == '}') {
                     bracketPositions += i;
                     if (ch == '{')
@@ -357,6 +412,7 @@ void JSHighlighter::highlightBlock(const QString &text)
         case Number:
             if (ch.isSpace() || !ch.isDigit()) {
                 setFormat(start, i - start, m_colors[JSEdit::Number]);
+                regexAllowed = false;
                 state = Start;
             } else {
                 ++i;
@@ -366,6 +422,7 @@ void JSHighlighter::highlightBlock(const QString &text)
         case HexNumber:
             if (ch.isSpace() || !(ch.isDigit() || QString("ABCDEF").contains(ch.toUpper()))) {
                 setFormat(start, i - start, m_colors[JSEdit::Number]);
+                regexAllowed = false;
                 state = Start;
             } else {
                 ++i;
@@ -373,8 +430,9 @@ void JSHighlighter::highlightBlock(const QString &text)
             break;
 
         case Identifier:
-            if (ch.isSpace() || !(ch.isDigit() || ch.isLetter() || ch == '_')) {
+            if (ch.isSpace() || !(ch.isDigit() || ch.isLetter() || ch == '_' || ch == '$')) {
                 QString token = text.mid(start, i - start).trimmed();
+                regexAllowed = keywordAllowsRegex(token);
                 if (m_customIds.contains(token) && m_customIds.contains(previousToken)) {
                     setFormat(start, i - start, m_colors[JSEdit::Custom]);
                 } else if (m_keywords.contains(token)) {
@@ -393,15 +451,19 @@ void JSHighlighter::highlightBlock(const QString &text)
             break;
 
         case String:
-            if (ch == text.at(start)) {
-                QChar prev = (i > 0) ? text.at(i - 1) : QChar();
-                if (prev != '\\') {
-                    ++i;
-                    setFormat(start, i - start, m_colors[JSEdit::String]);
-                    state = Start;
-                } else {
-                    ++i;
-                }
+            if (i >= text.length()) {
+                // unterminated at end of line: still color what's there
+                setFormat(start, text.length() - start, m_colors[JSEdit::String]);
+                regexAllowed = false;
+                state = Start;
+                ++i;
+            } else if (ch == '\\') {
+                i += 2; // skip the escaped character, so "a\\" ends at the second quote
+            } else if (ch == text.at(start)) {
+                ++i;
+                setFormat(start, i - start, m_colors[JSEdit::String]);
+                regexAllowed = false;
+                state = Start;
             } else {
                 ++i;
             }
@@ -418,21 +480,6 @@ void JSHighlighter::highlightBlock(const QString &text)
             }
             break;
 
-        case Regex:
-            if (ch == '/') {
-                QChar prev = (i > 0) ? text.at(i - 1) : QChar();
-                if (prev != '\\') {
-                    ++i;
-                    setFormat(start, i - start, m_colors[JSEdit::String]);
-                    state = Start;
-                } else {
-                    ++i;
-                }
-            } else {
-                ++i;
-            }
-            break;
-
         default:
             state = Start;
             break;
@@ -441,7 +488,10 @@ void JSHighlighter::highlightBlock(const QString &text)
 
     if (state == Comment)
         setFormat(start, text.length(), m_colors[JSEdit::Comment]);
-    else
+    else if (state == String) // ended on an escape at the very end of the line
+        setFormat(start, text.length() - start, m_colors[JSEdit::String]);
+
+    if (state != Comment)
         state = Start;
 
     if (!m_markString.isEmpty()) {
@@ -693,6 +743,8 @@ public:
     QList<int> errorPositions;
     QColor bracketErrorColor;
     bool codeFolding : 1;
+    QHash<JSEdit::ColorComponent, QColor> userColors; //explicit setColor() overrides
+    bool applyingTheme = false;
 };
 
 JSEdit::JSEdit(QWidget *parent)
@@ -706,9 +758,6 @@ JSEdit::JSEdit(QWidget *parent)
     d_ptr->showLineNumbers = true;
     d_ptr->textWrap = true;
     d_ptr->bracketsMatching = true;
-    d_ptr->cursorColor = QColor(255, 255, 192);
-    d_ptr->bracketMatchColor = QColor(180, 238, 180);
-    d_ptr->bracketErrorColor = QColor(224, 128, 128);
     d_ptr->codeFolding = true;
 
     document()->setDocumentLayout(d_ptr->layout);
@@ -720,6 +769,8 @@ JSEdit::JSEdit(QWidget *parent)
     QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     textFont.setPointSize(14);
     setFont(textFont);
+
+    applyThemeColors();
 }
 
 JSEdit::~JSEdit()
@@ -730,39 +781,130 @@ JSEdit::~JSEdit()
 void JSEdit::setColor(ColorComponent component, const QColor &color)
 {
     Q_D(JSEdit);
+    d->userColors[component] = color;
+    applyThemeColors();
+}
 
-    if (component == Background) {
-        QPalette pal = palette();
-        pal.setColor(QPalette::Base, color);
-        setPalette(pal);
-        d->sidebar->indicatorColor = color;
-        updateSidebar();
-    } else if (component == Normal) {
-        QPalette pal = palette();
-        pal.setColor(QPalette::Text, color);
-        setPalette(pal);
-    } else if (component == Sidebar) {
-        d->sidebar->backgroundColor = color;
-        updateSidebar();
-    } else if (component == LineNumber) {
-        d->sidebar->lineNumberColor = color;
-        updateSidebar();
-    } else if (component == Cursor) {
-        d->cursorColor = color;
-        updateCursor();
-    } else if (component == BracketMatch) {
-        d->bracketMatchColor = color;
-        updateCursor();
-    } else if (component == BracketError) {
-        d->bracketErrorColor = color;
-        updateCursor();
-    } else if (component == FoldIndicator) {
-        d->sidebar->foldIndicatorColor = color;
-        updateSidebar();
-    } else {
-        d->highlighter->setColor(component, color);
-        updateCursor();
+QColor JSEdit::color(ColorComponent component) const
+{
+    Q_D(const JSEdit);
+    switch (component)
+    {
+    case Background:    return palette().color(QPalette::Base);
+    case Normal:        return palette().color(QPalette::Text);
+    case Sidebar:       return d->sidebar->backgroundColor;
+    case LineNumber:    return d->sidebar->lineNumberColor;
+    case Cursor:        return d->cursorColor;
+    case BracketMatch:  return d->bracketMatchColor;
+    case BracketError:  return d->bracketErrorColor;
+    case FoldIndicator: return d->sidebar->foldIndicatorColor;
+    default:            return d->highlighter->color(component);
     }
+}
+
+/*
+ * Pick colors that fit the editor's current Base/Text colors. The light scheme is the editor's
+ * original one; the dark scheme is tuned for light text on a dark background (every syntax color is
+ * at least 4.5:1 against the usual dark bases). Plain text always uses the palette's Text color.
+ * Anything set explicitly with setColor() is re-applied on top.
+ */
+void JSEdit::applyThemeColors()
+{
+    Q_D(JSEdit);
+    if (d->applyingTheme) return; //our own setPalette() below triggers a PaletteChange
+    d->applyingTheme = true;
+
+    //palette based overrides first so the light/dark decision below sees them
+    if (d->userColors.contains(Background) || d->userColors.contains(Normal))
+    {
+        QPalette over = palette();
+        if (d->userColors.contains(Background)) over.setColor(QPalette::Base, d->userColors.value(Background));
+        if (d->userColors.contains(Normal)) over.setColor(QPalette::Text, d->userColors.value(Normal));
+        setPalette(over);
+    }
+
+    const QPalette pal = palette();
+    const QColor base = pal.color(QPalette::Base);
+    const QColor text = pal.color(QPalette::Text);
+    //judge by the editor's own background so an overridden Background picks the matching scheme
+    const bool dark = Utility::relativeLuminance(base) < Utility::relativeLuminance(text);
+
+    QHash<ColorComponent, QColor> syntax;
+    syntax[Normal]     = text;
+    syntax[Identifier] = text;
+    if (dark)
+    {
+        syntax[Comment]  = QColor("#9a9a9a");
+        syntax[Number]   = QColor("#b5cea8");
+        syntax[String]   = QColor("#ce9178");
+        syntax[Operator] = QColor("#d7ba7d");
+        syntax[Keyword]  = QColor("#569cd6");
+        syntax[BuiltIn]  = QColor("#4ec9b0");
+        syntax[Custom]   = QColor("#e48ee4");
+        syntax[Marker]   = Utility::semanticBackgroundColor(SemanticColor::Warning, true);
+
+        d->cursorColor       = Utility::blendColors(base, text, 0.08);
+        d->bracketMatchColor = Utility::semanticBackgroundColor(SemanticColor::Success, true);
+        d->bracketErrorColor = Utility::semanticBackgroundColor(SemanticColor::Error, true);
+
+        d->sidebar->backgroundColor    = Utility::blendColors(base, text, 0.10);
+        d->sidebar->lineNumberColor    = Utility::blendColors(text, base, 0.40);
+        d->sidebar->indicatorColor     = base;
+        d->sidebar->foldIndicatorColor = Utility::blendColors(text, base, 0.50);
+    }
+    else
+    {
+        syntax[Comment]  = QColor("#808080");
+        syntax[Number]   = QColor("#008000");
+        syntax[String]   = QColor("#800000");
+        syntax[Operator] = QColor("#808000");
+        syntax[Keyword]  = QColor("#000080");
+        syntax[BuiltIn]  = QColor("#008080");
+        syntax[Custom]   = QColor("#ff00ff");
+        syntax[Marker]   = QColor("#ffff00");
+
+        d->cursorColor       = QColor(255, 255, 192);
+        d->bracketMatchColor = QColor(180, 238, 180);
+        d->bracketErrorColor = QColor(224, 128, 128);
+
+        d->sidebar->backgroundColor    = Qt::lightGray;
+        d->sidebar->lineNumberColor    = Qt::black;
+        d->sidebar->indicatorColor     = Qt::white;
+        d->sidebar->foldIndicatorColor = Qt::lightGray;
+    }
+
+    if (d->userColors.contains(Background)) d->sidebar->indicatorColor = base;
+
+    //explicit overrides win over the scheme
+    for (auto it = d->userColors.constBegin(); it != d->userColors.constEnd(); ++it)
+    {
+        switch (it.key())
+        {
+        case Background:
+        case Normal:        break; //already applied through the palette
+        case Sidebar:       d->sidebar->backgroundColor = it.value(); break;
+        case LineNumber:    d->sidebar->lineNumberColor = it.value(); break;
+        case Cursor:        d->cursorColor = it.value(); break;
+        case BracketMatch:  d->bracketMatchColor = it.value(); break;
+        case BracketError:  d->bracketErrorColor = it.value(); break;
+        case FoldIndicator: d->sidebar->foldIndicatorColor = it.value(); break;
+        default:            syntax[it.key()] = it.value(); break;
+        }
+    }
+    d->highlighter->setColors(syntax);
+
+    d->sidebar->rightArrowIcon = QPixmap(); //fold arrows are cached pixmaps; force a redraw in the new color
+    d->sidebar->downArrowIcon = QPixmap();
+    updateSidebar();
+    updateCursor();
+
+    d->applyingTheme = false;
+}
+
+void JSEdit::changeEvent(QEvent *e)
+{
+    QPlainTextEdit::changeEvent(e);
+    if (e->type() == QEvent::PaletteChange) applyThemeColors();
 }
 
 QStringList JSEdit::keywords() const

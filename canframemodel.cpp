@@ -23,8 +23,7 @@ int CommFrameModel::rowCount(const QModelIndex &parent) const
     Q_UNUSED(parent);
     if (filteredFrames.data())
     {
-        int rows = filteredFrames.count();
-        return rows;
+        return qMin(m_viewRowCount, (int)filteredFrames.count());
     }
 
      //just in case somehow data is invalid which I have seen before.
@@ -103,6 +102,34 @@ CommFrameModel::CommFrameModel(QObject *parent)
     bytesPerLine = 8;
     nextCaptureOrder = 0;
     m_highlightEnabled = true;
+    m_viewRowCount = 0;
+}
+
+// Called by endResetModel() just before views re-query the model, so every reset path
+// automatically brings the announced row count back in sync with filteredFrames.
+void CommFrameModel::resetInternalData()
+{
+    m_viewRowCount = filteredFrames.count();
+}
+
+// Tell the views about rows that were appended to filteredFrames since the last announcement.
+// Using row insertion instead of a full model reset keeps per-row heights (expanded rows),
+// selection and an in-progress mouse click intact while frames stream in.
+void CommFrameModel::announcePendingRows()
+{
+    const int total = filteredFrames.count();
+    if (total > m_viewRowCount)
+    {
+        beginInsertRows(QModelIndex(), m_viewRowCount, total - 1);
+        m_viewRowCount = total;
+        endInsertRows();
+    }
+    else if (total < m_viewRowCount)
+    {
+        // Rows vanished without notification; fall back to a full reset.
+        beginResetModel();
+        endResetModel();
+    }
 }
 
 void CommFrameModel::setBytesPerLine(int bpl)
@@ -569,9 +596,10 @@ QVariant CommFrameModel::data(const QModelIndex &index, int role) const
         if (dbcHandler != nullptr && interpretFrames && !ignoreDBCColors)
         {
             DBC_MESSAGE *msg = dbcHandler->findMessage(thisFrame);
-            if (msg != nullptr)
+            //An invalid color means the message follows the theme, so fall through to the normal row colors
+            if (msg != nullptr && msg->bgColor.isValid())
             {
-                return msg->bgColor;
+                return QBrush(msg->bgColor);
             }
         }
 
@@ -589,16 +617,25 @@ QVariant CommFrameModel::data(const QModelIndex &index, int role) const
 
     if (role == Qt::ForegroundRole)
     {
+        const QPalette pal = QApplication::palette();
+
+        if (m_highlightEnabled && m_highlightedIds.contains((int)thisFrame.frameId()))
+        {
+            return QBrush(pal.color(QPalette::HighlightedText));
+        }
+
         if (dbcHandler != nullptr && interpretFrames && !ignoreDBCColors)
         {
             DBC_MESSAGE *msg = dbcHandler->findMessage(thisFrame);
             if (msg != nullptr)
             {
-                return msg->fgColor;
+                QColor bg, fg;
+                msg->resolveDisplayColors(pal, bg, fg);
+                return QBrush(fg);
             }
         }
 
-        return QApplication::palette().color(QPalette::WindowText);
+        return QBrush(pal.color(QPalette::Text));
     }
 
     if (role == Qt::TextAlignmentRole)
@@ -1014,6 +1051,7 @@ void CommFrameModel::addFrame(const CommFrame& frame, bool autoRefresh = false)
         try
         {
             frames.append(tempFrame);
+            m_idCounts[(int)tempFrame.frameId()]++;
 
             if (passesFrameFilters(tempFrame))
             {
@@ -1028,10 +1066,9 @@ void CommFrameModel::addFrame(const CommFrame& frame, bool autoRefresh = false)
                 }
                 if (show)
                 {
-                    if (autoRefresh) beginInsertRows(QModelIndex(), filteredFrames.count(), filteredFrames.count());
                     tempFrame.setFrameCount(1);
                     filteredFrames.append(tempFrame);
-                    if (autoRefresh) endInsertRows();
+                    if (autoRefresh) announcePendingRows();
                 }
             }
         }
@@ -1097,11 +1134,10 @@ void CommFrameModel::addFrame(const CommFrame& frame, bool autoRefresh = false)
             {
                 if (changingOnly)
                     lastSeenData[changingKey(tempFrame)] = tempFrame.payload();
-                if (autoRefresh) beginInsertRows(QModelIndex(), filteredFrames.count(), filteredFrames.count());
                 tempFrame.setFrameCount(1);
                 tempFrame.setTimeDelta(0);
                 filteredFrames.append(tempFrame);
-                if (autoRefresh) endInsertRows();
+                if (autoRefresh) announcePendingRows();
             }
         }
         else if (dataChanged)
@@ -1110,9 +1146,9 @@ void CommFrameModel::addFrame(const CommFrame& frame, bool autoRefresh = false)
             {
                 if ( (filteredFrames[j].frameId() == tempFrame.frameId()) && (filteredFrames[j].getBus() == tempFrame.getBus()) )
                 {
-                    if (autoRefresh) beginResetModel();
                     filteredFrames.replace(j, tempFrame);
-                    if (autoRefresh) endResetModel();
+                    if (autoRefresh && j < m_viewRowCount)
+                        emit QAbstractItemModel::dataChanged(index(j, 0), index(j, columnCount(QModelIndex()) - 1));
                 }
             }
         }
@@ -1142,11 +1178,7 @@ void CommFrameModel::addFrames(const CANConnection*, const QVector<CommFrame>& p
     {
         addFrame(pFrames.at(i));
     }
-    if (overwriteDups) //if in overwrite mode we'll update every time frames come in
-    {
-        beginResetModel();
-        endResetModel();
-    }
+    //In overwrite mode rows are updated in place; sendBulkRefresh() repaints them at the next GUI tick.
 }
 
 //Roll the capture buffer over once it reaches the configured limit (preallocSize).
@@ -1285,8 +1317,12 @@ int CommFrameModel::sendBulkRefresh()
 
     //qDebug() << "Bulk refresh of " << lastUpdateNumFrames;
 
-    beginResetModel();
-    endResetModel();
+    //Announce newly appended rows instead of resetting the model. A reset wipes every custom
+    //row height (expanded rows) and invalidates the view's pressed index, which silently eats
+    //clicks that straddle the 250ms GUI tick.
+    announcePendingRows();
+    if (overwriteDups && m_viewRowCount > 0)
+        emit dataChanged(index(0, 0), index(m_viewRowCount - 1, columnCount(QModelIndex()) - 1));
 
     int num = lastUpdateNumFrames;
     lastUpdateNumFrames = 0;

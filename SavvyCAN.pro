@@ -24,6 +24,8 @@ QMAKE_INFO_PLIST = Info.plist.template
 ICON = icons/SavvyIcon.icns
 
 SOURCES += main.cpp\
+    themewatcher.cpp \
+    plottheme.cpp \
     canbridgewindow.cpp \
     connections/canlogserver.cpp \
     connections/canserver.cpp \
@@ -63,6 +65,19 @@ SOURCES += main.cpp\
     lognotespanel.cpp \
     markerpresets.cpp \
     markerpresetsdialog.cpp \
+    mcp/mcpactivitywindow.cpp \
+    mcp/mcpdispatcher.cpp \
+    mcp/mcpfiles.cpp \
+    mcp/mcpframematch.cpp \
+    mcp/mcpframetap.cpp \
+    mcp/mcphttp.cpp \
+    mcp/mcpserver.cpp \
+    mcp/mcptools.cpp \
+    mcp/mcptools_control.cpp \
+    mcp/mcptools_dbc.cpp \
+    mcp/mcptools_transmit.cpp \
+    mcp/mcptools_wait.cpp \
+    mcp/mcptransmit.cpp \
     windowfit.cpp \
     shortcutcheck.cpp \
     github/githubaccountdialog.cpp \
@@ -206,6 +221,8 @@ HEADERS  += mainwindow.h \
     simplecrypt.h \
     triggerdialog.h \
     utility.h \
+    themewatcher.h \
+    plottheme.h \
     qcustomplot.h \
     frameplaybackwindow.h \
     candatagrid.h \
@@ -217,6 +234,16 @@ HEADERS  += mainwindow.h \
     lognotespanel.h \
     markerpresets.h \
     markerpresetsdialog.h \
+    mcp/mcpactivitywindow.h \
+    mcp/mcpdispatcher.h \
+    mcp/mcpfiles.h \
+    mcp/mcpframematch.h \
+    mcp/mcpframetap.h \
+    mcp/mcphost.h \
+    mcp/mcphttp.h \
+    mcp/mcpserver.h \
+    mcp/mcptools.h \
+    mcp/mcptransmit.h \
     windowfit.h \
     shortcutcheck.h \
     github/githubaccountdialog.h \
@@ -433,8 +460,22 @@ INSTALLS += target
 QMAKE_PROJECT_DEPTH = 0
 
 TRANSLATIONS += \
+    translations/SavvyCAN_de.ts \
     translations/SavvyCAN_en.ts \
-    translations/SavvyCAN_pt_BR.ts
+    translations/SavvyCAN_pt_BR.ts \
+    translations/SavvyCAN_tr.ts
+
+qt_standard_translations.prefix = /translations
+qt_standard_translations.base = $$[QT_INSTALL_TRANSLATIONS]
+for(language, $$list(de tr pt_BR)) {
+    translation_file = $$[QT_INSTALL_TRANSLATIONS]/qtbase_$${language}.qm
+    exists($$translation_file) {
+        qt_standard_translations.files += $$translation_file
+    } else {
+        warning("Qt standard translation not found: $$translation_file")
+    }
+}
+!isEmpty(qt_standard_translations.files): RESOURCES += qt_standard_translations
 
 DISTFILES += \
     translations/pt_BR.qph

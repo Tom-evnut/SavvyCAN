@@ -11,8 +11,12 @@
 #include <QComboBox>
 #include <QStandardItemModel>
 #include <QColor>
+#include <QPalette>
+#include <QWidget>
 #include <QString>
 #include <array>
+#include <cmath>
+#include <utility>
 //#include <QDesktopWidget>
 
 enum TimeStyle
@@ -60,6 +64,17 @@ static constexpr std::array<QRgb, 32> kRowPalette = {{
     0xFF263238,  // 30  Blue Grey 900
     0xFF5D4037,  // 31  Brown 700
 }};
+
+// Theme independent meaning for a color. The actual color is picked by Utility::semanticTextColor /
+// semanticBackgroundColor so it stays readable in both light and dark themes.
+enum class SemanticColor
+{
+    None = 0,   //no semantic color: use the normal theme color
+    Error,
+    Warning,
+    Success,
+    Info
+};
 
 class Utility
 {
@@ -440,6 +455,200 @@ public:
     {
         const quint32 idx = hashString(s) % static_cast<quint32>(kRowPalette.size());
         return QColor(kRowPalette[idx]);
+    }
+
+    // WCAG 2.x relative luminance of a color (0.0 = black, 1.0 = white). Alpha is ignored.
+    static double relativeLuminance(const QColor &c)
+    {
+        auto channel = [](double v) {
+            return (v <= 0.04045) ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
+        };
+        const QColor rgb = c.toRgb();
+        return 0.2126 * channel(rgb.redF()) + 0.7152 * channel(rgb.greenF()) + 0.0722 * channel(rgb.blueF());
+    }
+
+    // WCAG contrast ratio between two colors, from 1.0 (identical) to 21.0 (black on white).
+    static double contrastRatio(const QColor &a, const QColor &b)
+    {
+        double la = relativeLuminance(a);
+        double lb = relativeLuminance(b);
+        if (la < lb) std::swap(la, lb);
+        return (la + 0.05) / (lb + 0.05);
+    }
+
+    // Black or white, whichever reads better on the given background.
+    static QColor readableTextColor(const QColor &bg)
+    {
+        return (contrastRatio(bg, Qt::black) >= contrastRatio(bg, Qt::white)) ? QColor(Qt::black) : QColor(Qt::white);
+    }
+
+    // Returns fg unchanged if it already has at least minRatio contrast against bg. Otherwise
+    // keeps its hue/saturation and pushes its lightness away from the background until it does,
+    // falling back to plain black/white if that still isn't enough.
+    static QColor ensureContrast(const QColor &fg, const QColor &bg, double minRatio = 3.0)
+    {
+        if (!fg.isValid() || !bg.isValid()) return fg;
+        if (contrastRatio(fg, bg) >= minRatio) return fg;
+
+        const bool lighten = relativeLuminance(bg) < 0.18;
+        QColor hsl = fg.toHsl();
+        float h, s, l, a;
+        hsl.getHslF(&h, &s, &l, &a);
+        for (int i = 0; i < 20; i++)
+        {
+            l = lighten ? qMin(1.0f, l + 0.05f) : qMax(0.0f, l - 0.05f);
+            QColor candidate = QColor::fromHslF(h, s, l, a);
+            if (contrastRatio(candidate, bg) >= minRatio) return candidate.toRgb();
+        }
+        return readableTextColor(bg);
+    }
+
+    // True when the palette is a dark theme (light text on a dark window). Decided from the palette that
+    // is actually painted with rather than QStyleHints::colorScheme(), since a style or a user supplied
+    // palette can disagree with the platform's color scheme setting.
+    static bool isDarkTheme(const QPalette &pal)
+    {
+        return relativeLuminance(pal.color(QPalette::Window)) < relativeLuminance(pal.color(QPalette::WindowText));
+    }
+
+    static bool isDarkTheme()
+    {
+        return isDarkTheme(QApplication::palette());
+    }
+
+    // Foreground color for a semantic role. Each has at least 4.5:1 contrast on typical light (white)
+    // or dark (#1e1e1e - #3c3c3c) window/base colors.
+    static QColor semanticTextColor(SemanticColor role, bool dark)
+    {
+        switch (role)
+        {
+        case SemanticColor::Error:   return dark ? QColor(0xff, 0x80, 0x80) : QColor(0xb0, 0x00, 0x20);
+        case SemanticColor::Warning: return dark ? QColor(0xf0, 0xb4, 0x29) : QColor(0x8a, 0x5a, 0x00);
+        case SemanticColor::Success: return dark ? QColor(0x5f, 0xd4, 0x7c) : QColor(0x1b, 0x7a, 0x35);
+        case SemanticColor::Info:    return dark ? QColor(0x8a, 0xb8, 0xff) : QColor(0x0b, 0x57, 0xd0);
+        case SemanticColor::None:    break;
+        }
+        return QColor();
+    }
+
+    static QColor semanticTextColor(SemanticColor role) { return semanticTextColor(role, isDarkTheme()); }
+
+    // Background fill for a semantic role (e.g. a field in error, a value that went up/down).
+    // The theme's normal text color (Text / WindowText) stays readable on top of it.
+    static QColor semanticBackgroundColor(SemanticColor role, bool dark)
+    {
+        switch (role)
+        {
+        case SemanticColor::Error:   return dark ? QColor(0x7a, 0x1f, 0x1f) : QColor(0xff, 0x9a, 0x9a);
+        case SemanticColor::Warning: return dark ? QColor(0x6b, 0x50, 0x00) : QColor(0xff, 0xd9, 0x8a);
+        case SemanticColor::Success: return dark ? QColor(0x1f, 0x5f, 0x2c) : QColor(0x8f, 0xe3, 0x9f);
+        case SemanticColor::Info:    return dark ? QColor(0x1f, 0x3f, 0x75) : QColor(0xa8, 0xc8, 0xff);
+        case SemanticColor::None:    break;
+        }
+        return QColor();
+    }
+
+    static QColor semanticBackgroundColor(SemanticColor role) { return semanticBackgroundColor(role, isDarkTheme()); }
+
+    // Widget properties remembering which semantic colors a widget uses, so ThemeWatcher can re-apply
+    // them when the theme changes.
+    static constexpr const char *kSemanticTextProperty = "savvySemanticText";
+    static constexpr const char *kSemanticBaseProperty = "savvySemanticBase";
+
+    // Color a widget's text (WindowText and Text roles) with a semantic color; SemanticColor::None
+    // goes back to the theme. Follows later theme changes automatically (see ThemeWatcher).
+    // Note: the widget's palette is owned by this helper; other palette tweaks on it are discarded.
+    static void setSemanticTextColor(QWidget *w, SemanticColor role)
+    {
+        if (!w) return;
+        w->setProperty(kSemanticTextProperty, static_cast<int>(role));
+        applySemanticColors(w);
+    }
+
+    // Same as setSemanticTextColor but for the Base role (background of edits, lists, etc).
+    static void setSemanticBaseColor(QWidget *w, SemanticColor role)
+    {
+        if (!w) return;
+        w->setProperty(kSemanticBaseProperty, static_cast<int>(role));
+        applySemanticColors(w);
+    }
+
+    // True once a widget's colors have been set through setSemanticTextColor / setSemanticBaseColor, even
+    // if they were later set back to None. Such widgets keep being refreshed on theme changes because
+    // Qt doesn't let a widget whose palette was ever set go back to fully inheriting the app palette.
+    static bool isSemanticColorManaged(const QWidget *w)
+    {
+        return w && (w->property(kSemanticTextProperty).isValid() || w->property(kSemanticBaseProperty).isValid());
+    }
+
+    // (Re)build the widget's palette from its semantic color properties against the current theme.
+    static void applySemanticColors(QWidget *w)
+    {
+        if (!w) return;
+        const bool dark = isDarkTheme();
+        const SemanticColor text = static_cast<SemanticColor>(w->property(kSemanticTextProperty).toInt());
+        const SemanticColor base = static_cast<SemanticColor>(w->property(kSemanticBaseProperty).toInt());
+
+        QPalette pal; //starts as the current application palette; only the roles below are overridden
+        if (text != SemanticColor::None)
+        {
+            const QColor c = semanticTextColor(text, dark);
+            pal.setColor(QPalette::WindowText, c);
+            pal.setColor(QPalette::Text, c);
+        }
+        if (base != SemanticColor::None)
+        {
+            pal.setColor(QPalette::Base, semanticBackgroundColor(base, dark));
+        }
+        w->setPalette(pal);
+    }
+
+    // Linear mix of two colors: t = 0 gives a, t = 1 gives b.
+    static QColor blendColors(const QColor &a, const QColor &b, qreal t)
+    {
+        const QColor ra = a.toRgb(), rb = b.toRgb();
+        return QColor::fromRgbF(ra.redF()   + (rb.redF()   - ra.redF())   * t,
+                                ra.greenF() + (rb.greenF() - ra.greenF()) * t,
+                                ra.blueF()  + (rb.blueF()  - ra.blueF())  * t,
+                                ra.alphaF() + (rb.alphaF() - ra.alphaF()) * t);
+    }
+
+    // Colors for bit/byte cell grids (CANDataGrid, sniffer). Derived from the palette so they follow the
+    // theme: an unset bit is the background, a set bit is "ink" (the text color: black on light, light on
+    // dark), and bits that just changed use the semantic success/error fills.
+    struct BitCellColors
+    {
+        QColor unset;     // bit is 0
+        QColor set;       // bit is 1
+        QColor setText;   // label drawn on a set bit that did not change (dimmed)
+        QColor rising;    // just went 0 -> 1
+        QColor falling;   // just went 1 -> 0
+        QColor muted;     // notched / masked off
+        QColor hatch;     // diagonal hatching for bits used by an unnamed signal
+        QColor border;    // cell outlines
+    };
+
+    static BitCellColors bitCellColors(const QPalette &pal)
+    {
+        const bool dark = isDarkTheme(pal);
+        const QColor base = pal.color(QPalette::Base);
+        const QColor text = pal.color(QPalette::Text);
+        BitCellColors c;
+        c.unset = base;
+        c.set = text;
+        c.setText = blendColors(text, base, dark ? 0.7 : 0.6); //light theme: (160,160,160), the classic Qt::gray
+        c.rising = semanticBackgroundColor(SemanticColor::Success, dark);
+        c.falling = semanticBackgroundColor(SemanticColor::Error, dark);
+        c.muted = blendColors(base, text, 0.15);
+        c.hatch = blendColors(base, text, 0.35);
+        c.border = dark ? blendColors(base, text, 0.55) : text; //a full-strength light grid is glaring on dark
+        return c;
+    }
+
+    // True if the color is close to a neutral gray (including black and white).
+    static bool isNeutralColor(const QColor &c)
+    {
+        return c.isValid() && c.toHsl().hslSaturationF() < 0.2f;
     }
 };
 

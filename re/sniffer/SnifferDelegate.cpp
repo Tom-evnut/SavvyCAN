@@ -7,22 +7,7 @@
 
 SnifferDelegate::SnifferDelegate(QWidget *parent) : QItemDelegate(parent)
 {
-    QColor TextColor = QApplication::palette().color(QPalette::Text);
-    if (TextColor.red() + TextColor.green() + TextColor.blue() < 200)
-    {
-        mDarkMode = false;
-        redBrush = QBrush(Qt::red);
-        greenBrush = QBrush(Qt::green);
-    }
-    else
-    {
-        mDarkMode = true;
-        redBrush = QBrush(QColor(128,0,0));
-        greenBrush = QBrush(QColor(0,128,0));
-    }
-    blackBrush = QBrush(Qt::black);
-    whiteBrush = QBrush(Qt::white);
-    grayBrush = QBrush(QColor(230,230,230));
+    //cell colors come from the theme at paint time (see paint())
     mainFont.setPointSize(10);
     mainFontInfo = new QFontInfo(mainFont);
     mFadeInactive = false;
@@ -70,6 +55,15 @@ void SnifferDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     //qDebug() << "XSpan" << xSpan << " YSpan " << ySpan;
 
     int xSector = xSpan / 8;
+
+    //picked per paint so they follow light/dark theme switches; same scheme as CANDataGrid
+    const Utility::BitCellColors cells = Utility::bitCellColors(option.palette);
+    const QBrush blackBrush(cells.set);
+    const QBrush whiteBrush(cells.unset);
+    const QBrush grayBrush(cells.muted);
+    const QBrush greenBrush(cells.rising);
+    const QBrush redBrush(cells.falling);
+    painter->setPen(QPen(cells.border));
     int v = item->getSeqInterval(index.column() - 3) * 10;
     if (v > 225) v = 225;
     if (v < 0) v = 0;
@@ -114,7 +108,7 @@ void SnifferDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
 
     //painter->setPen(QPen(QColor(v,v,v,255)));
     painter->setOpacity(1.0);
-    painter->setPen(QApplication::palette().color(QPalette::Text));
+    painter->setPen(option.palette.color(QPalette::Text));
     painter->setFont(mainFont);
     painter->drawText(QRect(viewport.left(), viewport.top() + xSector + yOffset, xSpan, mainFontInfo->pixelSize()), Qt::AlignCenter, Utility::formatNumber((unsigned char)val));
 }
