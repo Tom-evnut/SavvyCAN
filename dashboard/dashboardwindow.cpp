@@ -66,11 +66,11 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     QAction *newAction = toolbar->addAction(tr("New"), this, &DashboardWindow::newDashboard);
     newAction->setToolTip(tr("Start an empty dashboard"));
-    toolbar->addAction(tr("Open..."), this, &DashboardWindow::openDashboard);
+    QAction *openAction = toolbar->addAction(tr("Open..."), this, &DashboardWindow::openDashboard);
     QAction *saveAction = toolbar->addAction(tr("Save"), this, &DashboardWindow::saveDashboard);
     saveAction->setShortcut(QKeySequence::Save);
-    toolbar->addAction(tr("Save As..."), this, &DashboardWindow::saveDashboardAs);
-    toolbar->addSeparator();
+    QAction *saveAsAction = toolbar->addAction(tr("Save As..."), this, &DashboardWindow::saveDashboardAs);
+    layoutActions << newAction << openAction << saveAction << saveAsAction << toolbar->addSeparator();
     auto *addButton = new QToolButton(toolbar);
     addButton->setText(tr("Add"));
     addButton->setToolTip(tr("Show a signal from a loaded DBC file"));
@@ -81,7 +81,7 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     addMenu->addSeparator();
     addMenu->addAction(tr("Page"), this, [this]() { addPage(); setDirty(true); });
     addButton->setMenu(addMenu);
-    toolbar->addWidget(addButton);
+    layoutActions << toolbar->addWidget(addButton);
     editAction = toolbar->addAction(tr("Edit Layout"));
     editAction->setCheckable(true);
     editAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
@@ -96,6 +96,7 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     QAction *triggersAction = toolbar->addAction(tr("Triggers..."), this, &DashboardWindow::editTriggers);
     triggersAction->setToolTip(tr("Act when a condition becomes true or a DTC appears: an alert, a flash, a log "
                                      "marker, another page, a snapshot or logging"));
+    layoutActions << editAction << signalsAction << derivedAction << triggersAction;
     armAction = toolbar->addAction(tr("Arm Controls"));
     armAction->setCheckable(true);
     armAction->setToolTip(tr("Let the controls (buttons, toggles, sliders, number boxes, keep-alives) send frames. "
@@ -109,6 +110,14 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     pauseAction->setCheckable(true);
     pauseAction->setToolTip(tr("Freeze the values; capture carries on"));
     connect(pauseAction, &QAction::toggled, this, &DashboardWindow::setPaused);
+    logAction = toolbar->addAction(tr("Start Logging"));
+    logAction->setToolTip(tr("Write every frame to a log file as it arrives. Asks for the file, and for the notes "
+                             "when it stops"));
+    logAction->setVisible(false); //until the main window says how (setCaptureLog)
+    connect(logAction, &QAction::triggered, this, [this]() {
+        if (captureLogToggle) captureLogToggle();
+        updateCaptureLog();
+    });
     auto *optionsButton = new QToolButton(toolbar);
     optionsButton->setText(tr("Options"));
     optionsButton->setPopupMode(QToolButton::InstantPopup);
@@ -126,6 +135,12 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     scrubberAction->setCheckable(true);
     scrubberAction->setToolTip(tr("A slider along the bottom for moving through the frame list by time"));
     connect(scrubberAction, &QAction::toggled, this, &DashboardWindow::setScrubberVisible);
+    keepUpAction = optionsMenu->addAction(tr("Keep Up While Hidden"));
+    keepUpAction->setCheckable(true);
+    keepUpAction->setToolTip(tr("Keep reading frames while this window is closed or minimised, so it shows at once "
+                                "when it comes back. Off: it reads the whole capture again then, which can take a "
+                                "while"));
+    connect(keepUpAction, &QAction::toggled, this, &DashboardWindow::setKeepUpWhileHidden);
     optionsMenu->addSeparator();
     QAction *dtcAction = optionsMenu->addAction(tr("DTC Settings..."), this, &DashboardWindow::editDtcSettings);
     dtcAction->setToolTip(tr("Which reply IDs DTC lists read, and a file of code descriptions"));
@@ -137,6 +152,7 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
                                   "chat to write a dashboard from"));
     QAction *pasteAction = optionsMenu->addAction(tr("Paste Layout..."), this, &DashboardWindow::pasteLayout);
     pasteAction->setToolTip(tr("Add pages, or a whole dashboard, from layout JSON: checked and repaired first"));
+    layoutActions << pasteAction;
     optionsMenu->setToolTipsVisible(true);
     optionsButton->setMenu(optionsMenu);
     toolbar->addWidget(optionsButton);
@@ -149,6 +165,39 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     fullScreenAction->setToolTip(tr("Fill the screen (F11; Esc to leave)"));
     toolbar->addAction(tr("Help"), this, [this]() { if (helpCallback) helpCallback(); });
     vbox->addWidget(toolbar);
+
+    //the connection bar: hidden until the main window gives the link
+    connectionBar = new QWidget(this);
+    auto *connectionRow = new QHBoxLayout(connectionBar);
+    connectionRow->setContentsMargins(4, 0, 4, 0);
+    connectionDot = new QLabel(QString(QChar(0x25CF)), connectionBar);
+    connectionLabel = new QLabel(connectionBar);
+    connectionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    captureLogLabel = new QLabel(connectionBar);
+    connectButton = new QPushButton(tr("Connect"), connectionBar);
+    connectButton->setToolTip(tr("Connect the adapters saved in the Connection window, or disconnect them all"));
+    connectionSetUpButton = new QPushButton(tr("Connections..."), connectionBar);
+    connectionSetUpButton->setToolTip(tr("Open the Connection window, where the adapter, its buses and their bit "
+                                         "rates are set up. They're saved and used from then on"));
+    connectionRow->addWidget(connectionDot);
+    connectionRow->addWidget(connectionLabel, 1);
+    connectionRow->addWidget(captureLogLabel);
+    connectionRow->addWidget(connectButton);
+    connectionRow->addWidget(connectionSetUpButton);
+    connectionBar->setVisible(false);
+    vbox->addWidget(connectionBar);
+    connect(connectButton, &QPushButton::clicked, this, [this]() {
+        if (!connectionLink.state) return;
+        if (connectionLink.state().open > 0)
+        {
+            if (connectionLink.disconnectAll) connectionLink.disconnectAll();
+        }
+        else if (connectionLink.connectSaved) connectionLink.connectSaved();
+        updateConnectionBar();
+    });
+    connect(connectionSetUpButton, &QPushButton::clicked, this, [this]() {
+        if (connectionLink.setUp) connectionLink.setUp();
+    });
 
     reviewBanner = new QFrame(this);
     reviewBanner->setAutoFillBackground(true);
@@ -337,6 +386,7 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     setSignalsPanelVisible(settings.value("Dashboard/SignalsPanel", false).toBool());
     setFollowCursor(settings.value("Dashboard/FollowCursor", true).toBool());
     setFastUpdates(settings.value("Dashboard/FastUpdates", false).toBool());
+    setKeepUpWhileHidden(settings.value("Dashboard/KeepUpWhileHidden", true).toBool());
 
     setDashLayout(DashLayout::blank());
     QString last = settings.value("Dashboard/LastFile").toString();
@@ -580,7 +630,9 @@ bool DashboardWindow::openFile(const QString &path, QString *error)
     DashLayout loaded;
     if (!loaded.load(path, error)) return false;
     const QString previousOwner = pollOwnerPath();
+    openingPath = path;
     setDashLayout(loaded);
+    openingPath.clear();
     filePath = path;
     openError.clear();
     setDirty(false);
@@ -771,7 +823,8 @@ void DashboardWindow::applyDtcSettings(const DtcSettings &s)
     DtcDescriptions descriptions;
     dtcError.clear();
     QString error;
-    if (!s.descriptionsFile.isEmpty() && !descriptions.load(s.descriptionsFile, &error))
+    const QString file = DtcSettings::descriptionsPath(s.descriptionsFile, openingPath.isEmpty() ? filePath : openingPath);
+    if (!file.isEmpty() && !descriptions.load(file, &error))
         dtcError = tr("Couldn't read the DTC descriptions %1: %2").arg(QFileInfo(s.descriptionsFile).fileName(), error);
     hub->dtcTracker().setDescriptions(descriptions);
 }
@@ -1274,6 +1327,7 @@ void DashboardWindow::editPollSet()
 void DashboardWindow::editDtcSettings()
 {
     DtcSettingsDialog dialog(dtcSettings(), this);
+    dialog.setDashboardFile(filePath);
     dialog.setPollerStatus(hub->dtcTracker().poller());
     if (dialog.exec() != QDialog::Accepted) return;
     if (dialog.settings() == dtcSettings() && dtcError.isEmpty()) return;
@@ -1536,13 +1590,13 @@ void DashboardWindow::updatedFrames(int numFrames)
             scrubTimer.stop();
             scrubPending = -1;
             updateReviewBanner();
-            if (paused || !isVisible()) reloadPending = true;
+            if (leavesFrames()) reloadPending = true;
             else reloadValues();
             return;
         }
     }
-    //hidden or paused: nothing to show, so catch up from the frame list later instead of decoding every batch
-    if (paused || !isVisible())
+    //paused, or hidden and not keeping up: catch up from the frame list later instead of decoding every batch
+    if (leavesFrames())
     {
         reloadPending = true;
         return;
@@ -1563,7 +1617,7 @@ void DashboardWindow::updatedFrames(int numFrames)
 void DashboardWindow::receivedFrames(const QVector<CommFrame> &frames, qint64 offsetUs)
 {
     if (!fastUpdates || !modelFrames || frames.isEmpty()) return;
-    if (paused || !isVisible() || reviewing || reloadPending) return; //updatedFrames() catches up from the list
+    if (leavesFrames() || reviewing || reloadPending) return; //updatedFrames() catches up from the list
     hub->processFrames(frames, 0, int(frames.count()), offsetUs);
 }
 
@@ -1575,6 +1629,22 @@ void DashboardWindow::setFastUpdates(bool on)
     QSettings().setValue("Dashboard/FastUpdates", on);
     //anything between the last list update and now would be missed or decoded twice: start from the list
     if (isVisible()) reloadValues();
+    else reloadPending = true; //kept up while hidden: the same holds, when it shows
+}
+
+bool DashboardWindow::leavesFrames() const
+{
+    return paused || (!isVisible() && !(keepUpHidden && shownOnce));
+}
+
+void DashboardWindow::setKeepUpWhileHidden(bool on)
+{
+    if (keepUpAction->isChecked() != on) keepUpAction->setChecked(on);
+    if (keepUpHidden == on) return;
+    keepUpHidden = on;
+    QSettings().setValue("Dashboard/KeepUpWhileHidden", on);
+    //hidden right now: what came in while it wasn't keeping up is only in the list, so start from that when it shows
+    if (!isVisible()) reloadPending = true;
 }
 
 void DashboardWindow::gotCenterTimeID(uint32_t id, double seconds)
@@ -1846,6 +1916,99 @@ void DashboardWindow::refresh()
     repaintWidgets(); //stale state changes with time alone
     updateStatus();
     if (isSignalsPanelVisible()) signalTree->populateIfChanged();
+    updateCaptureLog(); //started or stopped from the main window's File menu, or by a trigger
+    if (++connectionTicks >= 4) //about once a second: a connection made or removed in the Connection window
+    {
+        connectionTicks = 0;
+        updateConnectionBar();
+    }
+}
+
+// ---------- capture log, connections, locked ----------
+
+void DashboardWindow::setCaptureLog(std::function<void()> toggle, std::function<QString()> file)
+{
+    captureLogToggle = std::move(toggle);
+    captureLogFileNow = std::move(file);
+    logAction->setVisible(bool(captureLogToggle));
+    updateCaptureLog();
+    updateConnectionBar(); //the bar shows the logging state too
+}
+
+void DashboardWindow::updateCaptureLog()
+{
+    const QString file = captureLogFileNow ? captureLogFileNow() : QString();
+    if (file == captureLogFile && !captureLogLabel->text().isEmpty()) return;
+    captureLogFile = file;
+    logAction->setText(file.isEmpty() ? tr("Start Logging") : tr("Stop Logging"));
+    //always there, so it's as plain that nothing is being logged as that something is
+    captureLogLabel->setText(file.isEmpty() ? tr("Not logging")
+                                            : tr("%1 Logging to %2").arg(QChar(0x25CF)).arg(QFileInfo(file).fileName()));
+    captureLogLabel->setStyleSheet(file.isEmpty() ? QString() : QString("color: #c8372d; font-weight: bold;"));
+    captureLogLabel->setToolTip(file.isEmpty() ? tr("Frames aren't being written to a log file. Start Logging "
+                                                    "starts one") : file);
+    captureLogLabel->setVisible(bool(captureLogToggle)); //no logging to show without the main window's
+}
+
+QString DashboardWindow::captureLogText() const
+{
+    return captureLogLabel->text();
+}
+
+void DashboardWindow::setConnectionLink(const ConnectionLink &link)
+{
+    connectionLink = link;
+    updateConnectionBar();
+}
+
+void DashboardWindow::updateConnectionBar()
+{
+    if (!connectionLink.state)
+    {
+        //no connections to show: the bar is still there for the logging state, when there is logging
+        connectionDot->setVisible(false);
+        connectionLabel->clear();
+        connectButton->setVisible(false);
+        connectionSetUpButton->setVisible(false);
+        connectionBar->setVisible(bool(captureLogToggle));
+        return;
+    }
+    connectionDot->setVisible(true);
+    connectButton->setVisible(true);
+    const ConnectionState state = connectionLink.state();
+    QString text;
+    QString colour;
+    if (state.open > 0)
+    {
+        text = state.text;
+        colour = state.connected == state.open ? "#2e9d4e" : (state.connected > 0 ? "#d99a1c" : "#c8372d");
+    }
+    else
+    {
+        text = state.saved > 0 ? tr("Not connected. %n saved connection(s).", "", state.saved)
+                               : tr("No connection is set up yet: Connections... sets one up, once.");
+        colour = "#808080";
+    }
+    connectionLabel->setText(text);
+    connectionDot->setStyleSheet(QString("color: %1;").arg(colour));
+    connectButton->setText(state.open > 0 ? tr("Disconnect") : tr("Connect"));
+    connectButton->setEnabled(state.open > 0 || state.saved > 0);
+    //locked: setting up is for whoever prepares the computer, unless nothing is set up at all
+    connectionSetUpButton->setVisible(!locked || (state.open == 0 && state.saved == 0));
+    connectionBar->setVisible(true);
+}
+
+QString DashboardWindow::connectionBarText() const
+{
+    return connectionLabel->text();
+}
+
+void DashboardWindow::setLocked(bool on)
+{
+    locked = on;
+    if (on) setEditMode(false);
+    for (QAction *action : layoutActions) action->setVisible(!on);
+    updateConnectionBar();
 }
 
 QString DashboardWindow::statusText() const
@@ -1980,6 +2143,7 @@ void DashboardWindow::controlsArmedChanged(bool armed)
 
 void DashboardWindow::connectionsChanged()
 {
+    updateConnectionBar();
     updatePollHints();
     updatePollBar(); //Start Polling waits for the poll set's bus to be able to send
     if (!controlsArmed()) return;
@@ -2024,7 +2188,10 @@ void DashboardWindow::showEvent(QShowEvent *event)
     refreshTimer.start();
     animationClock.start();
     animationTimer.start();
-    reloadValues();
+    //kept up while hidden: the values are current, and reading a long capture again would freeze the window
+    if (keepUpHidden && shownOnce && !reloadPending) repaintWidgets();
+    else reloadValues();
+    shownOnce = true;
     updatePollBar(); //an offer waiting, or this file's "always" choice
     updateStatus();
 }
@@ -2041,6 +2208,7 @@ void DashboardWindow::keyPressEvent(QKeyEvent *event)
         toggleFullScreen(); //Esc leaves full screen instead of closing the window
         return;
     }
+    if (event->key() == Qt::Key_Escape && locked) return; //locked: Esc mustn't close the technician's only window
     QDialog::keyPressEvent(event);
 }
 

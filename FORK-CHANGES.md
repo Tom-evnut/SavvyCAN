@@ -14,6 +14,8 @@ fixes, the loader and saver fixes, this file and the README notice.
 | Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
 | Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | not offered yet |
 | A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward`, merged as `8567d82` (#61) | not offered yet |
+| Dashboard for a technician: `--dashboard`, `--technician` (locked, only the dashboard) and `--fullscreen` start-up options; Start/Stop Logging and a connection bar on the dashboard; Options > Keep Up While Hidden | `technician-mode` | open: collin80/SavvyCAN#1197 |
+| Kvaser interfaces through CANlib, every channel a bus; broadcast trouble codes in the DTC list; sparkline and graph drawing speed; quicker catch-up; GBK and Latin-1 DBC text | `kvaser-canlib` | open: collin80/SavvyCAN#1196 |
 | This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -152,6 +154,61 @@ LilyGO T-2CAN-FD hardware.
 
 ## Change log
 
+### 2026-12-09: collin80/SavvyCAN#1197 and #1196 brought into `fork-ci` ahead of upstream (`work-prs-onto-fork-ci`)
+
+Both are open upstream. `fork-ci` merges their branches (`technician-mode`, then `kvaser-canlib`, which carries the
+same technician commits again) so later work builds on them. Against the time scrubber (#59): both Options entries
+are kept, and `updatedFrames()` uses `leavesFrames()` where #59 checked `paused || !isVisible()`, so a dashboard
+keeping up while hidden goes on decoding, and a review still holds until Live. Their two entries follow.
+
+### 2026-12-09: A dashboard for a technician (`technician-mode`)
+
+- **Start Logging / Stop Logging** on the dashboard toolbar: the main window's continuous logging, with its file
+  dialog and its notes dialogs. The bar under the toolbar shows the file being written.
+- **A connection bar** under the toolbar: each adapter, whether it is connected, and its buses with their bit rates,
+  with **Connect** / **Disconnect**. It uses the connections saved in the Connection window, which are set up
+  once; disconnecting keeps the saved set, and a saved set that can't be loaded counts as none.
+- **Start-up options:** `--dashboard <file.sdash>` opens that dashboard; `--technician` shows only the dashboard,
+  locked (New, Open, Save, Add, Edit Layout, Signals, Derived, Triggers and Paste Layout hidden, Esc doesn't close
+  it), and closing it ends the program; `--fullscreen` shows it full screen. In technician mode the saved
+  connections are made at the start and saved on exit, whatever Settings > Save/Restore CAN bus connections says.
+- **Options > Keep Up While Hidden** (on by default): the dashboard keeps decoding frames while its window is
+  closed or minimised, without drawing, so showing it again no longer rebuilds everything from the whole frame
+  list (which froze the window for a long time in a long capture). Off gives the old behaviour.
+
+### 2026-12-08: Trouble codes an ECU broadcasts, in the DTC list (`kvaser-canlib`)
+
+- Some ECUs send their trouble code in a message of their own, with no request: a few bytes are the code, and an
+  ECU with several codes sends them in turn. **Options > DTC Settings > Broadcast codes** names those messages
+  (`EMS = 0x18AAFAF1 @0; BMS = 0x18AA2701 @0`, with `bytes 0-2` and `none 0` when they differ), saved in the
+  `.sdash` file as `dtc.broadcast`.
+- The DTC list then keeps every such code, with its ECU's name, how many times the ECU came to it and when it was
+  last seen; **Codes from** can show them alone. The event log and DTC triggers see them appear and go.
+- A code goes when the ECU says "no code", has been round its other codes twice without it, or has sent one other
+  code alone for 5 s.
+- A value's sparkline draws no more points than it has pixels for (first, lowest, highest and last of each pixel
+  column): with a fast signal, or a log played back with the dashboard open, drawing every point kept the GUI
+  thread busy and the program stopped responding.
+- Dashboard for a technician: Start Logging / Stop Logging on the toolbar (continuous logging with its file and
+  notes dialogs); a connection bar showing the adapters and buses with Connect / Disconnect, using the
+  connections saved in the Connection window; and start-up options `--dashboard <file>`, `--technician` (only
+  the dashboard, locked; closing it ends the program) and `--fullscreen`.
+- Dashboard: Options > Keep Up While Hidden (on by default). The dashboard keeps decoding frames while its window
+  is closed or minimised, without drawing, so showing it again no longer rebuilds everything from the whole
+  frame list (which froze the window for a long time in a long capture). Off gives the old behaviour.
+- A dashboard shown again (or opened) with a long capture catches up quickly: finding each signal's latest value
+  no longer decodes every frame back to the first while a signal that never came is still wanted (a bus that
+  isn't connected). Frames that can't be for a wanted signal are passed over; the values found are the same.
+- DBC files that aren't UTF-8 load with their text right: GBK (files from Chinese tools, where a degrees Celsius
+  unit is the bytes A1 E6) and Latin-1 are told apart and decoded; before, such units showed as two "unknown
+  character" marks.
+- Dashboard graphs draw their lines piece by piece (QCustomPlot's fast polylines): as one wide antialiased polyline
+  they took most of the GUI thread's time while a log played back.
+- In the list these codes sit in the order of their numbers and stay put while present (an ECU sends them in
+  turn, so ordering by last seen would shuffle them every second); a code that goes moves down to the cleared ones.
+- The descriptions CSV takes these codes in hex (`C10987`), and a descriptions file named without a folder is
+  looked for beside the dashboard file.
+
 ### 2026-12-09: upstream `QT6WIP` merged into `fork-ci` (`sync-upstream-qt6wip`)
 
 On 2026-12-07 collin80 merged `fork-ci` (as of `df97a2d`, #58) into `QT6WIP` (`66918ea`) and released it as version
@@ -192,6 +249,7 @@ once, when the flow view is made: before, the connections were attempted each ti
 box says. A review it starts holds until Live.
 - **Checked:** the Release app build, and all unit tests, in the `savvycan-test:qt6.10` image. MainWindow has no
   unit tests; not yet tried in the running app.
+
 ### 2026-12-08: derived signals that use other derived signals (`derived-chains`)
 
 A roadmap follow-up: a formula could only use DBC signals, so `Energy` couldn't be worked out from `Power`.
