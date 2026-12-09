@@ -421,6 +421,7 @@ DBCFile::DBCFile()
     messageHandler->setFilterLabeling(false);
     isDirty = false;
     fileName = "<Unsaved File>";
+    assocBuses = -1; //all buses, as the DBC File Manager shows a file it has just loaded
 }
 
 DBCFile::DBCFile(const DBCFile& cpy) : QObject()

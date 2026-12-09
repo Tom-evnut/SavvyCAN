@@ -57,7 +57,7 @@ showing DBC signals. This document is for people and for AIs (Claude, ChatGPT, a
 | `triggers` | array | none | Conditions and what to do when they come true. See [Triggers](#triggers). |
 | `dtc` | object | defaults | Where DTC lists read trouble codes. See [DTC settings](#dtc-settings). |
 | `obd2` | object | none | What the OBD-II Poller should poll for this dashboard, offered when the file opens. See [OBD-II polling](#obd-ii-polling). |
-| `dbcFiles` | array of strings | none | The DBC files the signals come from. SavvyCAN writes it on save to name missing files; it is not needed when writing a layout. |
+| `dbcFiles` | array of strings | none | The DBC files the signals come from. SavvyCAN writes it on save to name missing files; it is not needed when writing a layout. A missing file found in the same folder as the `.sdash` file is offered for loading. |
 
 Any other key is kept as it is when SavvyCAN loads and saves the file, but does nothing.
 

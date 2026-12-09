@@ -180,6 +180,10 @@ Every widget:
 `dbcFiles` lists the DBCs the dashboard was built with; when it opens and a listed DBC isn't loaded, the window
 says which, and offers to open the DBC Manager. It does not load DBCs by itself.
 
+Later (`dashboard-dbc-beside`, 2026-12-09): a missing DBC file found in the same folder as the `.sdash` file is offered
+in a bar (**Load** / **Not Now**), loaded on the bus the dashboard's signals name. Nothing loads without the click,
+and the format is unchanged: `dbcFiles` and the signals still name files without folders.
+
 ### 4.6 Main window
 
 - The **Dashboard** menu (phase 4; RE Tools > Dashboard before that): Show Dashboard opens or raises the window

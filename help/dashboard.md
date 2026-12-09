@@ -35,6 +35,12 @@ Before You Start
 Load the DBC files the signals are defined in with File > DBC File Manager, and attach each one to the right bus
 there. The dashboard only shows signals from loaded DBC files.
 
+**Keep DBC files beside the dashboard.** When you open a dashboard and a DBC file its signals use isn't loaded, but a
+file of that name is in the same folder as the `.sdash` file, a bar offers to **Load** it. Each file goes on the bus
+the dashboard's signals name (all buses when they name none, or several), and appears in the DBC File Manager as if
+loaded there. **Not Now** leaves it until you open a dashboard again. So a folder with the dashboard and its DBC
+files is all a colleague needs: open the dashboard, click Load.
+
 
 Adding Widgets
 ==============
