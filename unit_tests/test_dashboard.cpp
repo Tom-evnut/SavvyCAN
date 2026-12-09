@@ -170,6 +170,7 @@ private slots:
     void testWindowScrubber();
     void testWindowFastUpdates();
     void testWindowKeepsUpWhileHidden();
+    void testWindowReviewWhileHidden();
     void testWindowCaptureLogAndConnections();
     void testStatsWidget();
     void testTableWidget();
@@ -2974,6 +2975,62 @@ void TestDashboard::testWindowCaptureLogAndConnections()
     QVERIFY(!window.isEditMode());
     window.setLocked(false);
     QVERIFY(!window.isLocked());
+}
+
+void TestDashboard::testWindowReviewWhileHidden()
+{
+    //the time scrubber's review and Keep Up While Hidden together: a review holds while hidden, whether the window
+    //keeps up or not, and shows the same moment when the window comes back
+    QSettings().remove("Dashboard/TimeScrubber");
+    QSettings().remove("Dashboard/KeepUpWhileHidden");
+    for (int i = 0; i <= 100; i++) frames << engine(quint16(i * 4), 0, qint64(i) * 100000); //0..10 s
+    for (int i = 0; i < frames.count(); i++) frames[i].setCaptureOrder(quint64(i));
+    DashboardWindow window(&frames, dbc, 1);
+    window.resize(900, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(window.keepsUpWhileHidden());
+    auto *value = qobject_cast<ValueWidget *>(window.addValueForSignal(ref("ENGINE", "RPM")));
+    QVERIFY(value);
+    TimeScrubber *scrubber = window.timeScrubber();
+    scrubber->slider()->setValue(2500);
+    QVERIFY(window.isReviewing());
+    QCOMPARE(value->displayText(), QString("25.00 rpm"));
+
+    auto more = [this](int from, int to) {
+        for (int i = from; i <= to; i++)
+        {
+            frames << engine(quint16(i * 4), 0, qint64(i) * 100000);
+            frames.last().setCaptureOrder(quint64(i));
+        }
+    };
+
+    //keeping up: frames come in while hidden, the scrubber's range grows, and the review holds
+    window.hide();
+    more(101, 110);
+    window.updatedFrames(10);
+    QVERIFY(window.isReviewing());
+    QCOMPARE(scrubber->length(), qint64(11000000));
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(window.isReviewing());
+    QCOMPARE(value->displayText(), QString("25.00 rpm"));
+
+    //not keeping up: the same moment once it shows and reads the list again
+    window.setKeepUpWhileHidden(false);
+    window.hide();
+    more(111, 120);
+    window.updatedFrames(10);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(window.isReviewing());
+    QCOMPARE(value->displayText(), QString("25.00 rpm"));
+
+    //Live: the newest values again
+    scrubber->liveButton()->click();
+    QVERIFY(!window.isReviewing());
+    QCOMPARE(value->displayText(), QString("120.00 rpm"));
+    QSettings().remove("Dashboard/KeepUpWhileHidden");
 }
 
 void TestDashboard::testWindowFastUpdates()
