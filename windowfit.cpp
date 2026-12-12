@@ -57,7 +57,10 @@ void WindowFit::eventDelivered(QObject *receiver, QEvent *event)
     if (widget->isWindow()) fitToScreen(widget);
 }
 
-void WindowFit::fitToScreen(QWidget *window)
+//Caps the window to its screen and moves it inside. A window being sized for the first time, which Qt has just
+//centered, stays centered; one already on screen keeps its top-left corner where it can, so it grows downwards as
+//it would without a scroll area.
+static void fitWindow(QWidget *window, bool keepTopLeft)
 {
     if (window->windowType() != Qt::Window && window->windowType() != Qt::Dialog) return; //not menus, tooltips, ...
     if (window->isMaximized() || window->isFullScreen()) return;
@@ -94,7 +97,7 @@ void WindowFit::fitToScreen(QWidget *window)
     if (wanted != window->size())
     {
         //a dialog Qt has just centered stays centered
-        if (!window->testAttribute(Qt::WA_Moved)) geom.moveCenter(window->frameGeometry().center());
+        if (!keepTopLeft && !window->testAttribute(Qt::WA_Moved)) geom.moveCenter(window->frameGeometry().center());
         window->resize(wanted);
     }
 
@@ -103,6 +106,17 @@ void WindowFit::fitToScreen(QWidget *window)
     if (geom.left() < avail.left()) geom.moveLeft(avail.left());
     if (geom.top() < avail.top()) geom.moveTop(avail.top());
     if (geom.topLeft() != window->pos()) window->move(geom.topLeft());
+}
+
+void WindowFit::fitToScreen(QWidget *window)
+{
+    fitWindow(window, false);
+}
+
+void WindowFit::growToContents(QWidget *window)
+{
+    window->setProperty(growProperty, true);
+    if (window->isVisible()) fitWindow(window, true); //otherwise the next show sizes it
 }
 
 void WindowFit::addScrollArea(QWidget *window)
