@@ -139,7 +139,11 @@ private slots:
             if (!w->isVisible()) continue;
             area->ensureWidgetVisible(w, 0, 0);
             QCoreApplication::processEvents();
-            QVERIFY2(viewport.contains(globalRect(w)), qPrintable(w->objectName()));
+            const QRect r = globalRect(w);
+            QVERIFY2(viewport.contains(r), qPrintable(QStringLiteral("%1 at %2,%3 %4x%5; viewport %6,%7 %8x%9; scroll %10 of %11")
+                     .arg(w->objectName()).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                     .arg(viewport.x()).arg(viewport.y()).arg(viewport.width()).arg(viewport.height())
+                     .arg(area->verticalScrollBar()->value()).arg(area->verticalScrollBar()->maximum())));
         }
     }
 

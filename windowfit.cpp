@@ -167,8 +167,11 @@ void WindowFit::addScrollArea(QWidget *window)
             int first = box->count();
             bool hasButton = false;
             while (first > 0 && isActionItem(box->itemAt(first - 1), &hasButton)) first--;
+            //Spacers stay with the contents, at their end: an expanding spacer below the scroll area would take half
+            //of any height the window gains away from it.
             if (hasButton)
-                while (box->count() > first) bottomRows.prepend(box->takeAt(box->count() - 1));
+                for (int i = box->count() - 1; i >= first; i--)
+                    if (!box->itemAt(i)->spacerItem()) bottomRows.prepend(box->takeAt(i));
         }
 
         const QMargins margins = layout->contentsMargins();
