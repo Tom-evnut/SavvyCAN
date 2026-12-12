@@ -168,13 +168,18 @@ and the Kvaser option after the 2026-10-29 small-screen check below, which is wh
 - **`WindowFit::growToContents()` (new):** when Manual setup opens, or a connection type shows more fields, the dialog
   grows to show them without scrolling wherever the screen allows, downwards from where it is, as it did before it
   had a scroll area. It never shrinks the dialog, and moves it up if growing would take it off the bottom.
+- **WindowFit sizing, for every window with a scroll area:** contents whose height depends on their width (a
+  word-wrapped label) are now measured with `heightForWidth()`, as the scroll area lays them out, so a window sized
+  to its contents no longer comes out a few pixels short and scrolls. A spacer at the bottom of a layout stays inside
+  the scroll area instead of going below it with the buttons, where it took half of any height the window gained.
+  When a window will scroll anyway, it is made wide enough for the scroll bar, so nothing scrolls sideways.
 - **Unchanged:** the Connections window itself already fits (it was one of the windows the 2026-10-29 change moves
   on screen), the `.ui` files, and how the dialog looks on a big monitor.
 - **Checked:** the new `TestWindowFit` builds the dialog from `ui/newconnectiondialog.ui` the way
   `NewConnectionDialog` does, on two offscreen screens: a 1366x768 laptop at 125 % and a 1920x1080 monitor. Without
-  the scroll area, Manual setup needs more height than the laptop has. With it, the dialog and its Create button
+  the scroll area, Manual setup needs 770 px and the laptop has 542. With it, the dialog and its Create button
   stay on the laptop's screen and every field can be scrolled into view; on the monitor the dialog grows from where
-  it is and nothing scrolls. The fork's CI unit test job now runs it.
+  it is (540 to 953 px) and nothing scrolls. The fork's CI unit test job now runs it.
 
 ### 2026-12-09: a dashboard loads its DBC files from its own folder (`dashboard-dbc-beside`)
 
