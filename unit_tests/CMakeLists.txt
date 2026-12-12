@@ -236,6 +236,10 @@ set(TEST_SOURCES_WINDOW_FIT
 
 add_executable(TestWindowFit ${TEST_SOURCES_WINDOW_FIT})
 
+set_target_properties(TestWindowFit PROPERTIES
+    AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/../ui"
+)
+
 target_include_directories(TestWindowFit PRIVATE ${SAVVYCAN_INCLUDE_DIRS})
 
 target_link_libraries(TestWindowFit
