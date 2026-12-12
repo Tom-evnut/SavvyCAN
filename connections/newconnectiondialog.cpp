@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QThreadPool>
 #include "newconnectiondialog.h"
+#include "windowfit.h"
 #include "ui_newconnectiondialog.h"
 #include "picoflexray.h"
 #include "kvasercanlib.h"
@@ -81,6 +82,10 @@ NewConnectionDialog::NewConnectionDialog(QVector<QString>* gvretips, QVector<QSt
     selectSerial();
 
     buildDetectPanel(); //detected devices are the primary way to connect; manual setup collapses below
+
+    //With Manual setup open the dialog needs more height than a laptop screen has (1366x768 at 125 % leaves about
+    //580 px). Everything above the Create button scrolls, so the button stays on screen.
+    WindowFit::addScrollArea(this);
 
     qDebug() << "Was passed " << remoteDeviceIPGVRET->count() << " remote GVRET IPs";
     qDebug() << "Was passed " << remoteBusKayak->count() << " remote Kayak Busses";
@@ -319,6 +324,8 @@ void NewConnectionDialog::handleConnTypeChanged()
     if (ui->rbGSUSB->isChecked()) selectGSUSB();
     if (ui->rbKvaser->isChecked()) selectKvaser();
     updateFdControls();
+    //the fields for this type may need more room: grow as the dialog did before it had a scroll area
+    WindowFit::growToContents(this);
 }
 
 void NewConnectionDialog::handleDeviceTypeChanged()
