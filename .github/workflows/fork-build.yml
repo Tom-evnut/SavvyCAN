@@ -125,11 +125,12 @@ jobs:
       - name: Clone
         uses: actions/checkout@v3
 
-      # The unit_tests/ directory is a standalone CMake project. Configure it, build only the
-      # FlexRay aggregator test target, and run it through ctest so a failed assertion fails CI.
+      # The unit_tests/ directory is a standalone CMake project. Configure it, build the FlexRay
+      # aggregator and window fit test targets, and run them through ctest so a failed assertion fails CI.
+      # TestWindowFit sets up its own offscreen screens, so it needs no display.
       # --no-tests=error makes an empty test selection a hard error (so a rename can't silently skip it).
       - name: Build and run unit tests
         run: |
           cmake -B ${{github.workspace}}/build-tests -S ${{github.workspace}}/unit_tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build ${{github.workspace}}/build-tests --config Release --target TestFlexRaySchedule -j`grep -c ^processor /proc/cpuinfo`
-          ctest --test-dir ${{github.workspace}}/build-tests -R TestFlexRaySchedule --output-on-failure --no-tests=error
+          cmake --build ${{github.workspace}}/build-tests --config Release --target TestFlexRaySchedule TestWindowFit -j`grep -c ^processor /proc/cpuinfo`
+          ctest --test-dir ${{github.workspace}}/build-tests -R "TestFlexRaySchedule|TestWindowFit" --output-on-failure --no-tests=error
