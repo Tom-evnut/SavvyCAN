@@ -3567,6 +3567,11 @@ void MainWindow::showDashboard()
         connLink.disconnectAll = [this]() { if (connectionWindow) connectionWindow->disconnectAll(); };
         connLink.setUp = [this]() { showConnectionSettingsWindow(); };
         dashboardWindow->setConnectionLink(connLink);
+        //DBC files the dashboard loads from its own folder: listed in the DBC File Manager, as if loaded there
+        dashboardWindow->setDbcLoadedCallback([this](DBCFile *file) {
+            if (dbcFileWindow) dbcFileWindow->addLoadedFile(file);
+            DBCSettingsUpdated();
+        });
         //technician mode: the dashboard is the program, so closing it (not minimising) ends it
         connect(dashboardWindow, &QDialog::finished, this, [this]() {
             if (!technicianMode) return;

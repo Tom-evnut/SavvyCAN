@@ -20,6 +20,7 @@
 #include <QCryptographicHash>
 #include <QFileDialog>
 #include <QJsonDocument>
+#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -232,6 +233,38 @@ DashboardWindow::DashboardWindow(const QVector<CommFrame> *frames, DBCHandler *h
     vbox->addWidget(alertBanner);
 
     //the dashboard's own poll set: offered on open, then the polling line with Stop
+    //DBC files the dashboard needs, found beside its file
+    dbcBanner = new QFrame(this);
+    dbcBanner->setObjectName("dbcBanner");
+    dbcBanner->setAutoFillBackground(true);
+    dbcBanner->setPalette(bannerPalette);
+    auto *dbcLayout = new QHBoxLayout(dbcBanner);
+    dbcLayout->setContentsMargins(8, 3, 4, 3);
+    dbcLabel = new QLabel(dbcBanner);
+    dbcLabel->setWordWrap(true);
+    dbcLayout->addWidget(dbcLabel, 1);
+    dbcLoadButton = new QPushButton(tr("Load"), dbcBanner);
+    dbcLoadButton->setObjectName("dbcLoad");
+    dbcLoadButton->setAutoDefault(false);
+    dbcLoadButton->setToolTip(tr("Load them as File > DBC File Manager would, each on the bus this dashboard's "
+                                 "signals name"));
+    dbcLayout->addWidget(dbcLoadButton);
+    dbcNotNowButton = new QPushButton(tr("Not Now"), dbcBanner);
+    dbcNotNowButton->setObjectName("dbcNotNow");
+    dbcNotNowButton->setAutoDefault(false);
+    dbcNotNowButton->setToolTip(tr("Leave them (the status line still names DBC files that aren't loaded)"));
+    dbcLayout->addWidget(dbcNotNowButton);
+    connect(dbcLoadButton, &QPushButton::clicked, this, [this]() {
+        const QString error = loadDbcFilesBeside();
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("Load DBC Files"), error);
+    });
+    connect(dbcNotNowButton, &QPushButton::clicked, this, [this]() {
+        dbcBarDismissed = true;
+        updateDbcBar();
+    });
+    dbcBanner->hide();
+    vbox->addWidget(dbcBanner);
+
     pollBanner = new QFrame(this);
     pollBanner->setObjectName("pollBanner");
     pollBanner->setAutoFillBackground(true);
@@ -637,6 +670,9 @@ bool DashboardWindow::openFile(const QString &path, QString *error)
     openError.clear();
     setDirty(false);
     QSettings().setValue("Dashboard/LastFile", path);
+    dbcBarDismissed = false;
+    dbcFailed.clear();
+    updateDbcBar();
     offerPollSetOnOpen(previousOwner);
     return true;
 }
@@ -652,6 +688,7 @@ bool DashboardWindow::saveFile(const QString &path, QString *error)
     if (pollerLink.renameOwner && previousOwner != pollOwnerPath()) pollerLink.renameOwner(previousOwner, pollOwnerPath());
     setDirty(false);
     QSettings().setValue("Dashboard/LastFile", path);
+    updateDbcBar();
     return true;
 }
 
@@ -1281,6 +1318,95 @@ void DashboardWindow::updatePollBar()
         return;
     }
     pollBanner->hide();
+}
+
+void DashboardWindow::updateDbcBar()
+{
+    const QString folder = filePath.isEmpty() ? QString() : QFileInfo(filePath).absolutePath();
+    QStringList key(folder);
+    if (dbcHandler && !folder.isEmpty())
+    {
+        for (const QString &file : currentLayout().usedDbcFiles())
+            if (!dbcHandler->getFileByName(file)) key << file;
+    }
+    if (key != dbcBesideFor)
+    {
+        dbcBesideFor = key;
+        dbcBeside.clear();
+        for (int i = 1; i < key.size(); i++)
+        {
+            const QFileInfo info(QDir(folder).filePath(key[i]));
+            if (info.isFile() && !dbcFailed.contains(info.absoluteFilePath())) dbcBeside << info.absoluteFilePath();
+        }
+    }
+    if (dbcBeside.isEmpty() || dbcBarDismissed)
+    {
+        dbcBanner->hide();
+        return;
+    }
+    QStringList names;
+    for (const QString &path : dbcBeside) names << QFileInfo(path).fileName();
+    dbcLabel->setText(names.size() == 1
+                          ? tr("%1 isn't loaded, so this dashboard's signals from it can't show. It's in the "
+                               "dashboard's folder.").arg(names.first())
+                          : tr("%1 aren't loaded, so this dashboard's signals from them can't show. They're in the "
+                               "dashboard's folder.").arg(names.join(", ")));
+    dbcBanner->show();
+}
+
+//The bus the dashboard's signals from a DBC file name: one bus for them all, else all buses (-1)
+int DashboardWindow::dbcBusFor(const QString &file) const
+{
+    const DashLayout now = currentLayout();
+    QList<SignalRef> refs = now.allSignals();
+    for (const DerivedSignal &d : now.derived)
+        for (const DerivedInput &input : d.inputs) refs.append(input.ref);
+    for (const DashTrigger &t : now.triggers)
+        for (const DerivedInput &input : t.inputs) refs.append(input.ref);
+    int bus = -2; //none yet
+    for (const SignalRef &ref : refs)
+    {
+        if (ref.derived || ref.file.compare(file, Qt::CaseInsensitive) != 0) continue;
+        if (ref.bus < 0) return -1;
+        if (bus == -2) bus = ref.bus;
+        else if (bus != ref.bus) return -1;
+    }
+    return bus < 0 ? -1 : bus;
+}
+
+QString DashboardWindow::loadDbcFilesBeside()
+{
+    if (!dbcHandler) return tr("No DBC files can be loaded here.");
+    QStringList failed;
+    for (const QString &path : dbcBeside)
+    {
+        const QString name = QFileInfo(path).fileName();
+        if (dbcHandler->getFileByName(name)) continue; //loaded meanwhile
+        DBCFile *file = dbcHandler->loadDBCFile(path);
+        if (!file)
+        {
+            failed << name;
+            dbcFailed << path;
+            continue;
+        }
+        file->setAssocBus(dbcBusFor(name));
+        if (dbcLoadedCallback) dbcLoadedCallback(file); //the DBC File Manager lists it
+    }
+    dbcBesideFor.clear(); //look again
+    refresh(); //the signals find their files now
+    if (failed.isEmpty()) return QString();
+    return failed.size() == 1 ? tr("%1 couldn't be loaded as a DBC file.").arg(failed.first())
+                              : tr("%1 couldn't be loaded as DBC files.").arg(failed.join(", "));
+}
+
+bool DashboardWindow::isDbcBarShown() const
+{
+    return !dbcBanner->isHidden();
+}
+
+QString DashboardWindow::dbcBarText() const
+{
+    return isDbcBarShown() ? dbcLabel->text() : QString();
 }
 
 bool DashboardWindow::isPollBarShown() const
@@ -1915,6 +2041,7 @@ void DashboardWindow::refresh()
     updatePollHints(); //a value going stale, a widget added
     repaintWidgets(); //stale state changes with time alone
     updateStatus();
+    updateDbcBar(); //a DBC loaded or removed elsewhere
     if (isSignalsPanelVisible()) signalTree->populateIfChanged();
     updateCaptureLog(); //started or stopped from the main window's File menu, or by a trigger
     if (++connectionTicks >= 4) //about once a second: a connection made or removed in the Connection window

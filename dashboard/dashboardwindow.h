@@ -109,6 +109,13 @@ public:
     bool isPollBarShown() const;
     QString pollBarText() const;
     QStringList pollBarButtons() const; //the bar's buttons on show, by their text
+    //DBC files the dashboard's signals name that aren't loaded but sit in the same folder as its .sdash file: a bar
+    //offers to load them, each attached to the bus its signals name (all buses when they name none, or several)
+    QStringList dbcFilesBeside() const { return dbcBeside; } //full paths
+    bool isDbcBarShown() const;
+    QString dbcBarText() const;
+    QString loadDbcFilesBeside(); //the bar's Load button; returns what couldn't be loaded
+    void setDbcLoadedCallback(std::function<void(DBCFile *)> callback) { dbcLoadedCallback = std::move(callback); }
     void stopPolling();                 //the polling line's Stop: any poll, whoever started it
     //"Always start this file's polling on this computer": in QSettings, under a hash of the file's path, holding a
     //hash of its poll set; never in the file. A changed poll set or a moved file asks again.
@@ -366,6 +373,18 @@ private:
     bool hintDismissed = false; //Not Now on the "not polled" line, until another file opens
     QList<DashPollSet::MissingDbc> missingDbcs;
     QString missingDbcText() const;
+    void updateDbcBar();
+    int dbcBusFor(const QString &file) const;
+    QStringList dbcBeside;         //full paths of the files the bar offers
+    QStringList dbcBesideFor;      //the folder and not-loaded names dbcBeside was worked out for (the disk isn't
+                                   //looked at again until they change)
+    QStringList dbcFailed;         //paths that didn't load: not offered again
+    bool dbcBarDismissed = false;  //Not Now, until another file opens
+    std::function<void(DBCFile *)> dbcLoadedCallback;
+    QWidget *dbcBanner;
+    QLabel *dbcLabel;
+    QPushButton *dbcLoadButton;
+    QPushButton *dbcNotNowButton;
 
     QSplitter *splitter;
     QWidget *signalPanel;

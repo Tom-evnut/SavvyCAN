@@ -11,11 +11,12 @@ fixes, the loader and saver fixes, this file and the README notice.
 
 | Change | Branch | Upstream |
 |---|---|---|
-| Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | not offered yet |
-| Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | not offered yet |
-| A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward`, merged as `8567d82` (#61) | not offered yet |
+| Dashboard time scrubber: a slider along the bottom for moving through the frame list by time (on a steady timeline that clock jumps and strays don't stretch, values following while dragging), with Live; a review now holds while frames come in, until Live | `dashboard-time-scrubber`, merged as `d0f5aa0` (#59) | open: collin80/SavvyCAN#1199 |
+| Derived signals that use other derived signals: worked out in order, each after those it uses, in the same frame; loops refused (in the dialog) or shown as an error; Insert Signal lists the other derived signals, renames follow, and Paste Layout ties names to them | `derived-chains`, merged as `231aadf` (#60) | open: collin80/SavvyCAN#1200 |
+| A click on a dashboard graph moves graph windows and the flow view too; the flow view's time cursor connections fixed (they named the slots with `int32_t`, so Qt refused them and it never followed the frame list, the dashboard or a graph window opened before it) | `dashboard-click-forward`, merged as `8567d82` (#61) | open: collin80/SavvyCAN#1201 |
 | Dashboard for a technician: `--dashboard`, `--technician` (locked, only the dashboard) and `--fullscreen` start-up options; Start/Stop Logging and a connection bar on the dashboard; Options > Keep Up While Hidden | `technician-mode` | open: collin80/SavvyCAN#1197 |
 | Kvaser interfaces through CANlib, every channel a bus; broadcast trouble codes in the DTC list; sparkline and graph drawing speed; quicker catch-up; GBK and Latin-1 DBC text | `kvaser-canlib` | open: collin80/SavvyCAN#1196 |
+| A dashboard offers to load its DBC files from its own folder: a bar (Load / Not Now) when a DBC its signals use isn't loaded but sits beside the `.sdash` file, loaded on the bus the signals name; a DBC loaded with no bus set is on all buses | `dashboard-dbc-beside` | not offered yet |
 | This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -154,6 +155,23 @@ LilyGO T-2CAN-FD hardware.
 
 ## Change log
 
+### 2026-12-09: a dashboard loads its DBC files from its own folder (`dashboard-dbc-beside`)
+
+A dashboard and its DBC files are designed together, but a `.sdash` file only names its DBC files (no folders), so
+someone opening a dashboard on another computer, or a technician's shortcut (`--technician`), had to load them in
+the DBC File Manager first. Asked for the smallest way round that, with no format change:
+- **The bar** (`DashboardWindow::updateDbcBar()`): when a DBC file the dashboard's signals use isn't loaded but a file
+  of that name is in the `.sdash` file's folder, a bar above the OBD-II one says so, with **Load** and **Not Now**.
+  It's worked out when a file opens or is saved, and on each refresh (the disk is only looked at again when the
+  folder or the missing names change). Not Now holds until a dashboard is opened again; a file that fails to load
+  isn't offered again.
+- **Load** (`loadDbcFilesBeside()`): each file goes on the bus the dashboard's signals from it name, or on all buses
+  when they name none or several, and MainWindow lists it in the DBC File Manager (`setDbcLoadedCallback`).
+- **Found on the way:** `DBCFile`'s constructor never set `assocBuses`, so a DBC loaded in the DBC File Manager showed
+  bus -1 there but matched on whatever the memory held until the cell was edited. It starts at -1 (all buses) now.
+- **Checked:** `testWindowDbcBeside` in `TestDashboard` under AddressSanitizer and UBSan in the `savvycan-test:qt6.10`
+  image. Not yet tried in the running app.
+
 ### 2026-12-09: collin80/SavvyCAN#1197 and #1196 brought into `fork-ci` ahead of upstream (`work-prs-onto-fork-ci`)
 
 Both are open upstream. `fork-ci` merges their branches (`technician-mode`, then `kvaser-canlib`, which carries the
@@ -222,7 +240,7 @@ On 2026-12-07 collin80 merged `fork-ci` (as of `df97a2d`, #58) into `QT6WIP` (`6
 The table at the top now lists only what came after `df97a2d`: the time scrubber (#59), derived chains (#60) and
 graph click forwarding (#61). Branch rows that were "not offered yet" are marked as in `QT6WIP` via `66918ea`.
 
-Two fixes the unit tests needed, offered upstream too:
+Two fixes the unit tests needed, offered upstream too (collin80/SavvyCAN#1198):
 - **`unit_tests/CMakeLists.txt`:** upstream's merge of `fork-ci` left `TestDbcMessageEditor` and `TestPlotTheme` with
   empty `target_link_libraries()` (no Qt headers found) and a conflict marker line in `TestDashboard`'s link list.
 - **DBC message editor:** closing it while a line edit had focus ran that edit's handler after `ui` was deleted

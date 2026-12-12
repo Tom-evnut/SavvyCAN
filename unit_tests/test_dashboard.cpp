@@ -171,6 +171,7 @@ private slots:
     void testWindowFastUpdates();
     void testWindowKeepsUpWhileHidden();
     void testWindowReviewWhileHidden();
+    void testWindowDbcBeside();
     void testWindowCaptureLogAndConnections();
     void testStatsWidget();
     void testTableWidget();
@@ -3031,6 +3032,78 @@ void TestDashboard::testWindowReviewWhileHidden()
     QVERIFY(!window.isReviewing());
     QCOMPARE(value->displayText(), QString("120.00 rpm"));
     QSettings().remove("Dashboard/KeepUpWhileHidden");
+}
+
+void TestDashboard::testWindowDbcBeside()
+{
+    //a DBC file loaded with no bus set is on all buses, as the DBC File Manager shows it
+    {
+        DBCFile *fresh = dbc->loadDBCFile(dir.filePath(dbcName));
+        QVERIFY(fresh);
+        QCOMPARE(fresh->getAssocBus(), -1);
+        dbc->removeAllFiles();
+        loadTestDbc(); //the fixture's, as init() left it
+    }
+
+    QString error;
+    const QString onePath = dir.filePath("dbc_beside_one_bus.sdash");
+    const QString twoPath = dir.filePath("dbc_beside_two_buses.sdash");
+    {
+        DashboardWindow window(&frames, dbc, 1);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.addValueForSignal(ref("ENGINE", "RPM", 1));
+        window.addValueForSignal(ref("ENGINE", "Gear", 1));
+        QVERIFY2(window.saveFile(onePath, &error), qPrintable(error));
+        QVERIFY(!window.isDbcBarShown()); //loaded: nothing to offer
+        window.addValueForSignal(ref("ENGINE", "RPM", 0));
+        QVERIFY2(window.saveFile(twoPath, &error), qPrintable(error));
+    }
+    dbc->removeAllFiles(); //the DBC is still in the dashboards' folder
+
+    DashboardWindow window(&frames, dbc, 1);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY2(window.openFile(onePath, &error), qPrintable(error));
+    QCOMPARE(window.dbcFilesBeside(), QStringList(QFileInfo(dir.filePath(dbcName)).absoluteFilePath()));
+    QVERIFY(window.isDbcBarShown());
+    QVERIFY(window.dbcBarText().contains(dbcName));
+    QVERIFY(!window.signalHub()->missingSignals().isEmpty());
+
+    //Not Now: gone until a file is opened again
+    auto *notNow = window.findChild<QPushButton *>("dbcNotNow");
+    QVERIFY(notNow);
+    notNow->click();
+    QVERIFY(!window.isDbcBarShown());
+    QVERIFY2(window.openFile(onePath, &error), qPrintable(error));
+    QVERIFY(window.isDbcBarShown());
+
+    //Load: on the bus the signals name, and they find it
+    QCOMPARE(window.loadDbcFilesBeside(), QString());
+    DBCFile *loaded = dbc->getFileByName(dbcName);
+    QVERIFY(loaded);
+    QCOMPARE(loaded->getAssocBus(), 1);
+    QVERIFY(!window.isDbcBarShown());
+    QVERIFY(window.signalHub()->missingSignals().isEmpty());
+
+    //signals on two buses: the file goes on all buses
+    dbc->removeAllFiles();
+    QVERIFY2(window.openFile(twoPath, &error), qPrintable(error));
+    QVERIFY(window.isDbcBarShown());
+    QCOMPARE(window.loadDbcFilesBeside(), QString());
+    loaded = dbc->getFileByName(dbcName);
+    QVERIFY(loaded);
+    QCOMPARE(loaded->getAssocBus(), -1);
+
+    //not in the dashboard's folder: nothing to offer, the status line still names it
+    dbc->removeAllFiles();
+    QVERIFY(QDir(dir.path()).mkpath("elsewhere"));
+    const QString awayPath = dir.filePath("elsewhere/away.sdash");
+    QVERIFY(QFile::copy(onePath, awayPath));
+    QVERIFY2(window.openFile(awayPath, &error), qPrintable(error));
+    QVERIFY(window.dbcFilesBeside().isEmpty());
+    QVERIFY(!window.isDbcBarShown());
+    QVERIFY(window.statusText().contains(dbcName));
 }
 
 void TestDashboard::testWindowFastUpdates()
