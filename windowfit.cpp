@@ -9,6 +9,8 @@
 #include <QMainWindow>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QStyle>
 
 namespace
 {
@@ -87,8 +89,25 @@ static void fitWindow(QWidget *window, bool keepTopLeft)
         if (area && area->widget())
         {
             refreshSizeHints(window);
+            QWidget *contents = area->widget();
             const QSize aroundArea = window->sizeHint() - area->sizeHint();
-            wanted = wanted.expandedTo(area->widget()->minimumSizeHint() + aroundArea);
+            const QSize minContents = contents->minimumSizeHint();
+            wanted = wanted.expandedTo(minContents + aroundArea);
+
+            //Contents whose height depends on their width (a word-wrapped label, say) are laid out by the scroll
+            //area at heightForWidth(), which adds up the preferred heights, not the minimum ones. Measure them the
+            //same way, or the window comes out short and scrolls for no reason.
+            int contentsHeight = minContents.height();
+            if (contents->hasHeightForWidth())
+                contentsHeight = qMax(contentsHeight, contents->heightForWidth(wanted.width() - aroundArea.width()));
+            wanted.setHeight(qMax(wanted.height(), contentsHeight + aroundArea.height()));
+
+            //if it will scroll anyway, leave room for the scroll bar so the contents don't scroll sideways too
+            if (wanted.height() > maxSize.height())
+            {
+                const int bar = area->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, area->verticalScrollBar());
+                wanted.setWidth(qMax(wanted.width(), minContents.width() + aroundArea.width() + bar));
+            }
         }
     }
     wanted = wanted.boundedTo(maxSize);

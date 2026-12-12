@@ -108,8 +108,9 @@ private slots:
         showAt(&dlg, laptop.topLeft() + QPoint(100, 20));
         for (QWidget *w : dlg.manual) w->setVisible(w != dlg.ui.lblDeviceType && w != dlg.ui.cbDeviceType);
         QCoreApplication::processEvents();
-        QVERIFY2(dlg.minimumSizeHint().height() + frameGuess.height() > laptop.height(),
-                 qPrintable(QStringLiteral("needs %1 px").arg(dlg.minimumSizeHint().height())));
+        qInfo("without a scroll area, Manual setup needs %d px; the laptop has %d", dlg.minimumSizeHint().height(),
+              laptop.height() - frameGuess.height());
+        QVERIFY(dlg.minimumSizeHint().height() + frameGuess.height() > laptop.height());
     }
 
     void laptopKeepsCreateButtonOnScreen()
@@ -123,6 +124,7 @@ private slots:
 
         QVERIFY2(laptop.contains(frameOf(&dlg)), qPrintable(QStringLiteral("dialog %1x%2 at %3,%4")
                  .arg(dlg.width()).arg(dlg.height()).arg(dlg.x()).arg(dlg.y())));
+        qInfo("laptop: %dx%d at %d,%d", dlg.width(), dlg.height(), dlg.x(), dlg.y());
         QVERIFY(dlg.ui.btnOK->isVisible());
         QVERIFY(dlg.rect().contains(QRect(dlg.ui.btnOK->mapTo(&dlg, QPoint(0, 0)), dlg.ui.btnOK->size())));
         QVERIFY(laptop.contains(globalRect(dlg.ui.btnOK)));
@@ -149,10 +151,13 @@ private slots:
         showAt(&dlg, monitor.topLeft() + QPoint(300, 100));
         const QPoint before = dlg.pos();
         QCOMPARE(dlg.scrollArea()->verticalScrollBar()->maximum(), 0);
+        const QSize closed = dlg.size();
 
         dlg.openManual();
         QCoreApplication::processEvents();
+        qInfo("monitor: %dx%d, %dx%d with Manual setup open", closed.width(), closed.height(), dlg.width(), dlg.height());
 
+        QVERIFY(dlg.height() > closed.height());
         QCOMPARE(dlg.pos(), before);
         QVERIFY(monitor.contains(frameOf(&dlg)));
         QCOMPARE(dlg.scrollArea()->verticalScrollBar()->maximum(), 0);
@@ -179,6 +184,7 @@ private slots:
         dlg.openManual();
         QCoreApplication::processEvents();
         const QSize grown = dlg.size();
+        QCOMPARE(dlg.scrollArea()->verticalScrollBar()->maximum(), 0);
         for (QWidget *w : dlg.manual) w->setVisible(false);
         WindowFit::growToContents(&dlg);
         QCoreApplication::processEvents();
