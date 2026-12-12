@@ -17,7 +17,7 @@ fixes, the loader and saver fixes, this file and the README notice.
 | Dashboard for a technician: `--dashboard`, `--technician` (locked, only the dashboard) and `--fullscreen` start-up options; Start/Stop Logging and a connection bar on the dashboard; Options > Keep Up While Hidden | `technician-mode` | open: collin80/SavvyCAN#1197 |
 | Kvaser interfaces through CANlib, every channel a bus; broadcast trouble codes in the DTC list; sparkline and graph drawing speed; quicker catch-up; GBK and Latin-1 DBC text | `kvaser-canlib` | open: collin80/SavvyCAN#1196 |
 | A dashboard offers to load its DBC files from its own folder: a bar (Load / Not Now) when a DBC its signals use isn't loaded but sits beside the `.sdash` file, loaded on the bus the signals name; a DBC loaded with no bus set is on all buses | `dashboard-dbc-beside` | not offered yet |
-| New Connection on small laptops: the fields scroll and the Create button stays on screen (collin80/SavvyCAN#1203) | `connection-window-small-screens` | not offered yet |
+| New Connection on small laptops: the fields scroll and the Create button stays on screen (collin80/SavvyCAN#1203) | `connection-window-small-screens` | open: collin80/SavvyCAN#1205 |
 | This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -180,6 +180,8 @@ and the Kvaser option after the 2026-10-29 small-screen check below, which is wh
   the scroll area, Manual setup needs 770 px and the laptop has 542. With it, the dialog and its Create button
   stay on the laptop's screen and every field can be scrolled into view; on the monitor the dialog grows from where
   it is (540 to 953 px) and nothing scrolls. The fork's CI unit test job now runs it.
+- **Upstream:** offered as collin80/SavvyCAN#1205 (branch `connection-window-small-screens-upstream`, on `QT6WIP`,
+  without the Kvaser line, this file or the fork CI change).
 
 ### 2026-12-09: a dashboard loads its DBC files from its own folder (`dashboard-dbc-beside`)
 
