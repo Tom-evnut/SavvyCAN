@@ -17,6 +17,7 @@ fixes, the loader and saver fixes, this file and the README notice.
 | Dashboard for a technician: `--dashboard`, `--technician` (locked, only the dashboard) and `--fullscreen` start-up options; Start/Stop Logging and a connection bar on the dashboard; Options > Keep Up While Hidden | `technician-mode` | open: collin80/SavvyCAN#1197 |
 | Kvaser interfaces through CANlib, every channel a bus; broadcast trouble codes in the DTC list; sparkline and graph drawing speed; quicker catch-up; GBK and Latin-1 DBC text | `kvaser-canlib` | open: collin80/SavvyCAN#1196 |
 | A dashboard offers to load its DBC files from its own folder: a bar (Load / Not Now) when a DBC its signals use isn't loaded but sits beside the `.sdash` file, loaded on the bus the signals name; a DBC loaded with no bus set is on all buses | `dashboard-dbc-beside` | not offered yet |
+| New Connection on small laptops: the fields scroll and the Create button stays on screen (collin80/SavvyCAN#1203) | `connection-window-small-screens` | not offered yet |
 | This file and the README notice | `fork-ci` | in `QT6WIP` via `66918ea` (removed after the first merge, `e56f5a3`; kept this time) |
 
 **Builds:** every push to `fork-ci` builds a Linux x64 AppImage and a Windows x64 package. Download them from the
@@ -154,6 +155,26 @@ LilyGO T-2CAN-FD hardware.
 ---
 
 ## Change log
+
+### 2026-12-12: New Connection's Create button stays on screen on small laptops (`connection-window-small-screens`)
+
+collin80/SavvyCAN#1203: on a 12.5" laptop, adapter settings could not be added. With Manual setup open, the New
+Connection dialog needs more height than a 1366x768 screen at 125 % has (about 580 px without the taskbar), so the
+Create New Connection button was below the bottom of the screen. The dialog gained the Detected devices panel (#14)
+and the Kvaser option after the 2026-10-29 small-screen check below, which is why it wasn't covered.
+
+- **Scroll area:** `NewConnectionDialog` calls `WindowFit::addScrollArea(this)`. The fields scroll; the Create button
+  stays below them, always visible.
+- **`WindowFit::growToContents()` (new):** when Manual setup opens, or a connection type shows more fields, the dialog
+  grows to show them without scrolling wherever the screen allows, downwards from where it is, as it did before it
+  had a scroll area. It never shrinks the dialog, and moves it up if growing would take it off the bottom.
+- **Unchanged:** the Connections window itself already fits (it was one of the windows the 2026-10-29 change moves
+  on screen), the `.ui` files, and how the dialog looks on a big monitor.
+- **Checked:** the new `TestWindowFit` builds the dialog from `ui/newconnectiondialog.ui` the way
+  `NewConnectionDialog` does, on two offscreen screens: a 1366x768 laptop at 125 % and a 1920x1080 monitor. Without
+  the scroll area, Manual setup needs more height than the laptop has. With it, the dialog and its Create button
+  stay on the laptop's screen and every field can be scrolled into view; on the monitor the dialog grows from where
+  it is and nothing scrolls. The fork's CI unit test job now runs it.
 
 ### 2026-12-09: a dashboard loads its DBC files from its own folder (`dashboard-dbc-beside`)
 
