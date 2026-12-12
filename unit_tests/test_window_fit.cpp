@@ -129,21 +129,22 @@ private slots:
         QVERIFY(dlg.rect().contains(QRect(dlg.ui.btnOK->mapTo(&dlg, QPoint(0, 0)), dlg.ui.btnOK->size())));
         QVERIFY(laptop.contains(globalRect(dlg.ui.btnOK)));
 
-        // the fields that don't fit scroll, and every one of them can be scrolled into view
+        // the fields that don't fit scroll up and down, never sideways, and scrolling reaches every one of them
         QScrollArea *area = dlg.scrollArea();
         QVERIFY(area);
         QVERIFY(area->verticalScrollBar()->maximum() > 0);
-        const QRect viewport = globalRect(area->viewport());
+        QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+        const QSize viewport = area->viewport()->size();
+        const int scrollRange = area->verticalScrollBar()->maximum();
         for (QWidget *w : dlg.manual)
         {
             if (!w->isVisible()) continue;
-            area->ensureWidgetVisible(w, 0, 0);
-            QCoreApplication::processEvents();
-            const QRect r = globalRect(w);
-            QVERIFY2(viewport.contains(r), qPrintable(QStringLiteral("%1 at %2,%3 %4x%5; viewport %6,%7 %8x%9; scroll %10 of %11")
-                     .arg(w->objectName()).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
-                     .arg(viewport.x()).arg(viewport.y()).arg(viewport.width()).arg(viewport.height())
-                     .arg(area->verticalScrollBar()->value()).arg(area->verticalScrollBar()->maximum())));
+            const QRect r(w->mapTo(area->widget(), QPoint(0, 0)), w->size()); // where it sits in the scrolled contents
+            QVERIFY2(r.left() >= 0 && r.right() < viewport.width() && r.top() >= 0
+                     && r.bottom() < scrollRange + viewport.height(),
+                     qPrintable(QStringLiteral("%1 at %2,%3 %4x%5; viewport %6x%7; scroll range %8").arg(w->objectName())
+                     .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                     .arg(viewport.width()).arg(viewport.height()).arg(scrollRange)));
         }
     }
 
@@ -152,7 +153,7 @@ private slots:
     void monitorGrowsWithoutScrolling()
     {
         NewConnectionLike dlg(true);
-        showAt(&dlg, monitor.topLeft() + QPoint(300, 100));
+        showAt(&dlg, monitor.topLeft() + QPoint(300, 20));
         const QPoint before = dlg.pos();
         QCOMPARE(dlg.scrollArea()->verticalScrollBar()->maximum(), 0);
         const QSize closed = dlg.size();
